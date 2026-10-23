@@ -45,6 +45,8 @@ import {
   RefreshCw,
   Target
 } from "lucide-react";
+import { NeuralStackLogo } from "../components/NeuralStackLogo";
+import { playChime, playStackSound } from "../lib/audio";
 
 // ── Constants & Helpers ──────────────────────────────────────────
 const STORAGE_KEY = 'stackrecall_pro_v2_state';
@@ -156,42 +158,7 @@ const INITIAL_LOGS = [
   }
 ];
 
-// ── Web Audio Synth Sounds ──────────────────────────────────────────
-function playChime() {
-  try {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
-    [523.25, 659.25, 783.99].forEach((freq, i) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.value = freq;
-      gain.gain.setValueAtTime(0.12, ctx.currentTime + i * 0.12);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + i * 0.12 + 1.2);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(ctx.currentTime + i * 0.12);
-      osc.stop(ctx.currentTime + i * 0.12 + 1.2);
-    });
-  } catch(e) {}
-}
-
-function playStackSound() {
-  try {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
-    [440, 554.37, 659.25].forEach((freq, i) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.value = freq;
-      gain.gain.setValueAtTime(0.1, ctx.currentTime + i * 0.08);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + i * 0.08 + 0.8);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(ctx.currentTime + i * 0.08);
-      osc.stop(ctx.currentTime + i * 0.08 + 0.8);
-    });
-  } catch(e) {}
-}
+// ── Web Audio Synth Sounds (delegated to resilient ../lib/audio engine) ──
 
 export default function StackRecallApp() {
   // ── SSR Hydration Guard ─────────────────────────────────────────
@@ -354,11 +321,14 @@ export default function StackRecallApp() {
 
   // ── Checkpoint 6: Spaced-Decay Retention (Kukushkin Formula) ────
   const calculateRetention = (card) => {
+    if (!card) return 0;
     const now = Date.now();
-    const elapsed = Math.max(0, now - card.lastReviewedAt);
-    const interval = Math.max(DAY_MS, card.nextReviewAt - card.lastReviewedAt);
-    // Continuous exponential forgetting curve; decays towards 0 based on elapsed/interval
-    return Math.max(0, Math.min(1, Math.exp(-1.2 * (elapsed / interval))));
+    const lastRev = Number(card.lastReviewedAt) || (now - DAY_MS);
+    const nextRev = Number(card.nextReviewAt) || (now + DAY_MS);
+    const elapsed = Math.max(0, now - lastRev);
+    const interval = Math.max(DAY_MS, nextRev - lastRev);
+    const ret = Math.exp(-1.2 * (elapsed / interval));
+    return isNaN(ret) ? 0.5 : Math.max(0, Math.min(1, ret));
   };
 
   const getRetentionColor = (pct) => {
@@ -958,7 +928,7 @@ export default function StackRecallApp() {
     return (
       <div className="min-h-screen bg-background text-foreground flex items-center justify-center p-4">
         <div className="flex items-center gap-3 text-lg font-semibold animate-pulse">
-          <span className="text-indigo-500">◆</span>
+          <NeuralStackLogo className="w-8 h-8" />
           <span>Loading StackRecall Pro...</span>
         </div>
       </div>
@@ -978,16 +948,17 @@ export default function StackRecallApp() {
           
           {/* Logo & Branding */}
           <div
-            className="flex items-center gap-2 cursor-pointer select-none group flex-shrink-0"
+            className="flex items-center gap-2.5 cursor-pointer select-none group flex-shrink-0"
             onClick={() => setCurrentView('command-deck')}
           >
-            <span className="text-indigo-500 text-lg group-hover:rotate-45 group-hover:scale-110 transition-transform duration-300">◆</span>
-            <span className="font-bold text-base sm:text-lg tracking-tight">StackRecall</span>
-            {isPro ? (
-              <Badge variant="pro" className="text-[10px] px-1.5 py-0">PRO</Badge>
-            ) : (
-              <span className="text-[11px] font-medium text-text-ter hidden xs:inline">NeuroEngine</span>
-            )}
+            <NeuralStackLogo className="w-7 h-7 sm:w-8 sm:h-8" />
+            <div className="flex flex-col">
+              <div className="flex items-center gap-1.5">
+                <span className="font-bold text-base sm:text-lg tracking-tight">StackRecall</span>
+                <Badge variant="pro" className="text-[10px] px-1.5 py-0 font-bold bg-indigo-500/20 text-indigo-400 border-indigo-500/40">PRO</Badge>
+              </div>
+              <span className="text-[9px] font-semibold text-text-ter hidden sm:inline -mt-0.5 tracking-wider uppercase">Neuroscience OS</span>
+            </div>
           </div>
 
           {/* Stats Bar */}
@@ -1971,7 +1942,8 @@ export default function StackRecallApp() {
                 onClick={handlePushToStack}
                 className="w-full font-bold gap-2 text-sm sm:text-base shadow-xl shadow-indigo-600/30 mt-4"
               >
-                <span>◆ Push to Knowledge Stack</span>
+                <NeuralStackLogo className="w-4 h-4" animated={false} />
+                <span>Push to Knowledge Stack</span>
                 <span className="text-xs bg-white/20 px-1.5 py-0.5 rounded font-mono font-normal">Ctrl+Enter</span>
               </Button>
             </div>
@@ -2681,7 +2653,7 @@ export default function StackRecallApp() {
       {/* ═══════════════ TOAST NOTIFICATION ═══════════════ */}
       {toastMessage && (
         <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full bg-elevated/95 border border-indigo-500/40 text-foreground text-xs sm:text-sm font-semibold shadow-2xl flex items-center gap-2 animate-fade-in backdrop-blur-md">
-          <span className="text-indigo-400">◆</span>
+          <NeuralStackLogo className="w-4 h-4" animated={false} />
           <span>{toastMessage}</span>
         </div>
       )}
