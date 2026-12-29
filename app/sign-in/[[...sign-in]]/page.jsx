@@ -1,0 +1,50 @@
+'use client';
+
+import { SignIn } from '@clerk/nextjs';
+import Link from 'next/link';
+import { NeuralStackLogo } from '../../../components/NeuralStackLogo';
+import { Button } from '../../../components/ui/button';
+
+const hasClerkKey = Boolean(
+  process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY &&
+  !process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY.includes('your_')
+);
+
+export default function SignInPage() {
+  return (
+    <div className="min-h-screen bg-background text-foreground flex flex-col justify-center items-center p-4 selection:bg-indigo-500/30 selection:text-indigo-300">
+      <div className="mb-6 flex flex-col items-center gap-2 text-center">
+        <Link href="/" className="flex items-center gap-2 group">
+          <NeuralStackLogo className="w-10 h-10 group-hover:scale-105 transition-transform" />
+          <span className="font-bold text-2xl tracking-tight text-foreground">StackRecall Pro</span>
+        </Link>
+        <p className="text-xs text-text-sub max-w-sm">
+          Sign in to access your private neuroscience learning stacks, synced across web and mobile.
+        </p>
+      </div>
+
+      {hasClerkKey ? (
+        <div className="w-full max-w-md flex justify-center">
+          <SignIn
+            routing="path"
+            path="/sign-in"
+            signUpUrl="/sign-up"
+            fallbackRedirectUrl="/"
+          />
+        </div>
+      ) : (
+        <div className="w-full max-w-md rounded-2xl border border-subtle bg-elevated p-6 text-center space-y-4 shadow-lg">
+          <h2 className="text-base font-bold text-foreground">Authentication Keys Not Configured</h2>
+          <p className="text-xs text-text-sub leading-relaxed">
+            Add <code className="px-1.5 py-0.5 rounded bg-surface border border-subtle">NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY</code> and{' '}
+            <code className="px-1.5 py-0.5 rounded bg-surface border border-subtle">CLERK_SECRET_KEY</code> to{' '}
+            <code className="px-1.5 py-0.5 rounded bg-surface border border-subtle">.env.local</code> to enable individual accounts.
+          </p>
+          <Link href="/">
+            <Button variant="secondary" size="sm">Back to App</Button>
+          </Link>
+        </div>
+      )}
+    </div>
+  );
+}

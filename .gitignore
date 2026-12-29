@@ -24,6 +24,10 @@ yarn-error.log*
 
 # local env files
 .env*.local
+.env
+
+# local storage data directory
+/.data/
 
 # vercel
 .vercel

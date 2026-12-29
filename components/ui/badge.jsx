@@ -3,23 +3,26 @@ import { cva } from "class-variance-authority";
 import { cn } from "../../lib/utils";
 
 const badgeVariants = cva(
-  "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold transition-colors focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2",
+  "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold tracking-wide transition-colors border",
   {
     variants: {
       variant: {
         default:
-          "border-transparent bg-indigo-500/20 text-indigo-400 border border-indigo-500/30",
+          "bg-brand-dim text-brand-text border-brand/25",
         secondary:
-          "border-transparent bg-surface text-text-sub border border-subtle",
+          "bg-surface text-text-sub border-subtle",
         destructive:
-          "border-transparent bg-red-500/15 text-red-400 border border-red-500/30",
-        outline: "text-foreground border border-subtle",
+          "bg-destructive-dim text-destructive-text border-destructive/25",
+        outline:
+          "bg-transparent text-text-sub border-subtle",
         success:
-          "border-transparent bg-emerald-500/15 text-emerald-400 border border-emerald-500/30",
+          "bg-success-dim text-success-text border-success/25",
         warning:
-          "border-transparent bg-amber-500/15 text-amber-400 border border-amber-500/30",
+          "bg-warning-dim text-warning-text border-warning/30",
+        neural:
+          "bg-neural-dim text-neural-text border-neural/25",
         pro:
-          "border-transparent bg-amber-500/20 text-amber-300 border border-amber-400/40 font-bold",
+          "bg-warning-dim text-warning-text border-warning/40 font-bold",
       },
     },
     defaultVariants: {
@@ -30,7 +33,7 @@ const badgeVariants = cva(
 
 function Badge({ className, variant, ...props }) {
   return (
-    <div className={cn(badgeVariants({ variant }), className)} {...props} />
+    <span className={cn(badgeVariants({ variant }), className)} {...props} />
   );
 }
 

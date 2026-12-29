@@ -9,17 +9,28 @@ export default {
   ],
   theme: {
     screens: {
-      'xs': '375px',
-      'sm': '640px',
-      'md': '768px',
-      'lg': '1024px',
-      'xl': '1280px',
+      xs: '375px',
+      sm: '640px',
+      md: '768px',
+      lg: '1024px',
+      xl: '1280px',
       '2xl': '1536px',
     },
     extend: {
       colors: {
+        // Core surface & text semantic tokens (synced with design/tokens.json)
+        root: 'var(--bg-root)',
         background: 'var(--bg-root)',
         foreground: 'var(--text-primary)',
+        elevated: 'var(--bg-elevated)',
+        surface: 'var(--bg-surface)',
+        hover: 'var(--bg-hover)',
+        subtle: 'var(--border-subtle)',
+        focus: 'var(--border-focus)',
+        border: 'var(--border-subtle)',
+        input: 'var(--border-subtle)',
+        ring: 'rgb(var(--brand-rgb) / <alpha-value>)',
+
         card: {
           DEFAULT: 'var(--bg-elevated)',
           foreground: 'var(--text-primary)',
@@ -29,9 +40,11 @@ export default {
           foreground: 'var(--text-primary)',
         },
         primary: {
-          DEFAULT: 'var(--indigo)',
+          DEFAULT: 'rgb(var(--brand-rgb) / <alpha-value>)',
+          hover: 'rgb(var(--brand-hover-rgb) / <alpha-value>)',
           foreground: '#FFFFFF',
-          dim: 'var(--indigo-dim)',
+          dim: 'var(--brand-dim)',
+          text: 'var(--brand-text)',
         },
         secondary: {
           DEFAULT: 'var(--bg-surface)',
@@ -46,59 +59,94 @@ export default {
           foreground: 'var(--text-primary)',
         },
         destructive: {
-          DEFAULT: 'var(--red)',
+          DEFAULT: 'rgb(var(--danger-rgb) / <alpha-value>)',
           foreground: '#FFFFFF',
+          dim: 'var(--danger-dim)',
+          text: 'var(--danger-text)',
         },
-        border: 'var(--border-subtle)',
-        input: 'var(--border-subtle)',
-        ring: 'var(--indigo)',
-        // StackRecall semantic tokens
-        surface: 'var(--bg-surface)',
-        elevated: 'var(--bg-elevated)',
-        hover: 'var(--bg-hover)',
-        subtle: 'var(--border-subtle)',
+
+        // Semantic status tokens (WCAG AA compliant in both light & dark themes)
+        brand: {
+          DEFAULT: 'rgb(var(--brand-rgb) / <alpha-value>)',
+          hover: 'rgb(var(--brand-hover-rgb) / <alpha-value>)',
+          dim: 'var(--brand-dim)',
+          text: 'var(--brand-text)',
+        },
+        success: {
+          DEFAULT: 'rgb(var(--emerald-rgb) / <alpha-value>)',
+          dim: 'var(--emerald-dim)',
+          text: 'var(--emerald-text)',
+        },
+        warning: {
+          DEFAULT: 'rgb(var(--amber-rgb) / <alpha-value>)',
+          dim: 'var(--amber-dim)',
+          text: 'var(--amber-text)',
+        },
+        neural: {
+          DEFAULT: 'rgb(var(--violet-rgb) / <alpha-value>)',
+          dim: 'var(--violet-dim)',
+          text: 'var(--violet-text)',
+        },
+        emerald: {
+          DEFAULT: 'rgb(var(--emerald-rgb) / <alpha-value>)',
+          dim: 'var(--emerald-dim)',
+          text: 'var(--emerald-text)',
+        },
+        amber: {
+          DEFAULT: 'rgb(var(--amber-rgb) / <alpha-value>)',
+          dim: 'var(--amber-dim)',
+          text: 'var(--amber-text)',
+        },
+        gold: 'var(--gold)',
+
+        // Text hierarchy aliases
+        'text-sec': 'var(--text-secondary)',
         'text-sub': 'var(--text-secondary)',
         'text-ter': 'var(--text-tertiary)',
         'text-mut': 'var(--text-muted)',
-        emerald: {
-          DEFAULT: 'var(--emerald)',
-          dim: 'var(--emerald-dim)',
-        },
-        amber: {
-          DEFAULT: 'var(--amber)',
-          dim: 'var(--amber-dim)',
-        },
-        gold: 'var(--gold)',
       },
       borderRadius: {
-        lg: 'var(--radius-lg, 16px)',
-        md: 'var(--radius-md, 10px)',
-        sm: 'var(--radius-sm, 6px)',
-        xl: 'var(--radius-xl, 22px)',
+        sm: 'var(--radius-sm)',
+        md: 'var(--radius-md)',
+        lg: 'var(--radius-lg)',
+        xl: 'var(--radius-xl)',
+        sheet: 'var(--radius-sheet)',
+      },
+      fontFamily: {
+        sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', 'SF Pro Text', 'Roboto', 'system-ui', 'sans-serif'],
+        mono: ['ui-monospace', 'SFMono-Regular', 'SF Mono', 'Menlo', 'Consolas', 'monospace'],
+      },
+      boxShadow: {
+        card: 'var(--card-shadow)',
+        elevated: 'var(--elevated-shadow)',
+        modal: 'var(--modal-shadow)',
+      },
+      minHeight: {
+        touch: '44px',
+        'touch-lg': '48px',
+      },
+      minWidth: {
+        touch: '44px',
+        'touch-lg': '48px',
       },
       keyframes: {
-        'accordion-down': {
-          from: { height: '0' },
-          to: { height: 'var(--radix-accordion-content-height)' },
-        },
-        'accordion-up': {
-          from: { height: 'var(--radix-accordion-content-height)' },
-          to: { height: '0' },
-        },
-        'breathe': {
-          '0%, 100%': { transform: 'scale(1)', opacity: '0.6' },
-          '50%': { transform: 'scale(1.15)', opacity: '1' },
+        breathe: {
+          '0%, 100%': { transform: 'scale(1)', opacity: '0.65' },
+          '50%': { transform: 'scale(1.12)', opacity: '1' },
         },
         'fade-in': {
-          from: { opacity: '0', transform: 'translateY(8px)' },
+          from: { opacity: '0', transform: 'translateY(6px)' },
+          to: { opacity: '1', transform: 'translateY(0)' },
+        },
+        'sheet-up': {
+          from: { opacity: '0', transform: 'translateY(24px)' },
           to: { opacity: '1', transform: 'translateY(0)' },
         },
       },
       animation: {
-        'accordion-down': 'accordion-down 0.2s ease-out',
-        'accordion-up': 'accordion-up 0.2s ease-out',
-        'breathe': 'breathe 4s ease-in-out infinite',
-        'fade-in': 'fade-in 0.3s cubic-bezier(0.22, 1, 0.36, 1)',
+        breathe: 'breathe 4s ease-in-out infinite',
+        'fade-in': 'fade-in 0.24s cubic-bezier(0.22, 1, 0.36, 1)',
+        'sheet-up': 'sheet-up 0.28s cubic-bezier(0.22, 1, 0.36, 1)',
       },
     },
   },

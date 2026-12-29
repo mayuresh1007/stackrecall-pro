@@ -1,5 +1,9 @@
-import './tailwind-compiled.css';
+import { ClerkProvider } from '@clerk/nextjs';
+import { dark } from '@clerk/themes';
 import './globals.css';
+
+const clerkPublishableKey = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
+const hasValidClerkKey = Boolean(clerkPublishableKey && !clerkPublishableKey.includes('your_'));
 
 export const metadata = {
   metadataBase: new URL('https://stackrecall.pro'),
@@ -63,21 +67,65 @@ export const viewport = {
   width: 'device-width',
   initialScale: 1,
   maximumScale: 5,
-  themeColor: '#0D0E11',
+  viewportFit: 'cover',
+  themeColor: [
+    { media: '(prefers-color-scheme: dark)', color: '#0B0D11' },
+    { media: '(prefers-color-scheme: light)', color: '#F6F7F9' }
+  ]
 };
 
+// Synchronously apply persisted theme before hydration to avoid dark/light flash
+const themeInitScript = `
+(function() {
+  try {
+    var saved = localStorage.getItem('stackrecall_theme');
+    var theme = saved === 'light' || saved === 'dark' ? saved : 'dark';
+    document.documentElement.setAttribute('data-theme', theme);
+  } catch (e) {
+    document.documentElement.setAttribute('data-theme', 'dark');
+  }
+})();
+`;
+
 export default function RootLayout({ children }) {
+  const appContent = hasValidClerkKey ? (
+    <ClerkProvider
+      publishableKey={clerkPublishableKey}
+      signInUrl="/sign-in"
+      signUpUrl="/sign-up"
+      signInFallbackRedirectUrl="/"
+      signUpFallbackRedirectUrl="/"
+      afterSignOutUrl="/"
+      appearance={{
+        baseTheme: dark,
+        variables: {
+          colorPrimary: '#5B6AF0',
+          colorBackground: '#12151B',
+          colorInputBackground: '#191D26',
+          colorInputText: '#F4F6FA',
+          colorText: '#F4F6FA',
+          colorTextSecondary: '#B3BCCB',
+        }
+      }}
+    >
+      {children}
+    </ClerkProvider>
+  ) : (
+    children
+  );
+
   return (
-    <html lang="en">
+    <html lang="en" data-theme="dark" suppressHydrationWarning>
       <head>
+        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
         <link
-          href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap"
+          href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
           rel="stylesheet"
         />
       </head>
-      <body>{children}</body>
+      <body>{appContent}</body>
     </html>
   );
 }

@@ -43,14 +43,80 @@ import {
   EyeOff,
   Wrench,
   RefreshCw,
-  Target
+  Target,
+  HelpCircle,
+  Cloud,
+  CreditCard,
+  CheckCircle2,
+  Loader2,
+  LogOut,
+  AlertCircle
 } from "lucide-react";
+import Link from "next/link";
+import { useAuth } from "@clerk/nextjs";
 import { NeuralStackLogo } from "../components/NeuralStackLogo";
+import { AuthControls } from "../components/AuthControls";
+import { AuthGate, ConfigRequiredGate } from "../components/AuthGate";
 import { playChime, playStackSound } from "../lib/audio";
+import {
+  apiSyncBootstrap,
+  apiDeleteAccount,
+  apiCreateSubject,
+  apiUpdateSubject,
+  apiDeleteSubject,
+  apiCreateCard,
+  apiUpdateCard,
+  apiBatchSaveCards,
+  apiDeleteCard,
+  apiCreateLog,
+  apiSaveStats,
+  apiCreateRazorpayOrder,
+  apiVerifyPayment
+} from "../lib/api-client";
+
+function loadRazorpayScript() {
+  return new Promise((resolve) => {
+    if (typeof window === 'undefined') return resolve(false);
+    if (window.Razorpay) return resolve(true);
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.async = true;
+    script.onload = () => resolve(true);
+    script.onerror = () => resolve(false);
+    document.body.appendChild(script);
+  });
+}
 
 // ── Constants & Helpers ──────────────────────────────────────────
-const STORAGE_KEY = 'stackrecall_pro_v2_state';
+const LOCAL_DEV_STORAGE_KEY = 'stackrecall_local_dev_state';
 const THEME_STORAGE_KEY = 'stackrecall_theme';
+const HAS_CLERK_KEY = Boolean(
+  process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY &&
+  !process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY.includes('your_')
+);
+const IS_PRODUCTION = process.env.NODE_ENV === 'production';
+
+function getCacheStorageKey(authMode, userId) {
+  if (authMode === 'cloud' && userId) return `stackrecall_cache:${userId}`;
+  return LOCAL_DEV_STORAGE_KEY;
+}
+
+function makeClientId(prefix) {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}-${crypto.randomUUID()}`;
+  }
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function emptyStats() {
+  return {
+    dailyStreak: 0,
+    lastStudyDate: null,
+    totalStacked: 0,
+    totalSprintMinutes: 0
+  };
+}
+
 const INTERVALS_DAYS = [1, 3, 7, 21];
 const STAGE_LABELS = ['Stage 1: Encoded (1d)', 'Stage 2: 3-Day Hold', 'Stage 3: 7-Day Hold', 'Stage 4: 21-Day Stack'];
 const DAY_MS = 86_400_000;
@@ -161,6 +227,57 @@ const INITIAL_LOGS = [
 // ── Web Audio Synth Sounds (delegated to resilient ../lib/audio engine) ──
 
 export default function StackRecallApp() {
+  if (!HAS_CLERK_KEY) {
+    if (IS_PRODUCTION) {
+      return <ConfigRequiredGate />;
+    }
+    return <StackRecallWorkspace key="local-dev" authMode="local-dev" activeUserId="local-dev" onSignOut={null} />;
+  }
+  return <ClerkStackRecallGate />;
+}
+
+function ClerkStackRecallGate() {
+  const { isLoaded, isSignedIn, userId, signOut } = useAuth();
+  const prevUserIdRef = useRef(null);
+
+  useEffect(() => {
+    const prev = prevUserIdRef.current;
+    if (prev && prev !== userId) {
+      try {
+        localStorage.removeItem(getCacheStorageKey('cloud', prev));
+      } catch (_) {}
+    }
+    prevUserIdRef.current = userId || null;
+  }, [userId]);
+
+  if (!isLoaded) {
+    return (
+      <div className="min-h-screen bg-background text-foreground flex flex-col items-center justify-center gap-3 p-4">
+        <NeuralStackLogo className="w-10 h-10" />
+        <p className="text-xs text-text-sub">Securing your workspace...</p>
+      </div>
+    );
+  }
+
+  if (!isSignedIn || !userId) {
+    return <AuthGate />;
+  }
+
+  // Keying by userId guarantees complete React state teardown on account switch
+  return (
+    <StackRecallWorkspace
+      key={userId}
+      authMode="cloud"
+      activeUserId={userId}
+      onSignOut={signOut}
+    />
+  );
+}
+
+function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
+  const isCloudMode = authMode === 'cloud';
+  const cacheStorageKey = getCacheStorageKey(authMode, activeUserId);
+
   // ── SSR Hydration Guard ─────────────────────────────────────────
   const [isMounted, setIsMounted] = useState(false);
 
@@ -168,17 +285,22 @@ export default function StackRecallApp() {
   const [theme, setTheme] = useState('dark');
 
   // ── Core Application State ──────────────────────────────────────
-  const [subjects, setSubjects] = useState(DEFAULT_SUBJECTS);
-  const [cards, setCards] = useState(INITIAL_CARDS);
-  const [logs, setLogs] = useState(INITIAL_LOGS);
+  // In cloud mode, start strictly empty so zero demo/other-user data can ever flash
+  const [subjects, setSubjects] = useState(isCloudMode ? [] : DEFAULT_SUBJECTS);
+  const [cards, setCards] = useState(isCloudMode ? [] : INITIAL_CARDS);
+  const [logs, setLogs] = useState(isCloudMode ? [] : INITIAL_LOGS);
   const [selectedSubjectId, setSelectedSubjectId] = useState('all');
   const [isPro, setIsPro] = useState(false);
-  const [stats, setStats] = useState({
-    dailyStreak: 3,
-    lastStudyDate: new Date().toDateString(),
-    totalStacked: 3,
-    totalSprintMinutes: 75
-  });
+  const [stats, setStats] = useState(
+    isCloudMode
+      ? emptyStats()
+      : {
+          dailyStreak: 3,
+          lastStudyDate: new Date().toDateString(),
+          totalStacked: 3,
+          totalSprintMinutes: 75
+        }
+  );
 
   // ── Active View ─────────────────────────────────────────────────
   // 'command-deck' | 'preflight' | 'sprint' | 'blurt' | 'diffuse' | 'recall'
@@ -246,18 +368,31 @@ export default function StackRecallApp() {
   const [subjFormColor, setSubjFormColor] = useState('#6366F1');
   const [subjFormDesc, setSubjFormDesc] = useState('');
 
-  // ── Load from LocalStorage on Mount ─────────────────────────────
+  // ── Multi-User Cloud Sync & Payment State ───────────────────────
+  const [isCloudSynced, setIsCloudSynced] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [syncError, setSyncError] = useState(null);
+  const [lastSyncCursor, setLastSyncCursor] = useState(null);
+  const [currentUserProfile, setCurrentUserProfile] = useState(null);
+  const [selectedProPlan, setSelectedProPlan] = useState('pro_lifetime');
+  const [isPaymentProcessing, setIsPaymentProcessing] = useState(false);
+  const [showAccountModal, setShowAccountModal] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [isDeletingAccount, setIsDeletingAccount] = useState(false);
+
+  // ── Load Theme & User-Scoped Offline Cache on Mount ─────────────
   useEffect(() => {
     setIsMounted(true);
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
+      const raw = localStorage.getItem(cacheStorageKey);
       if (raw) {
         const data = JSON.parse(raw);
-        if (data.subjects) setSubjects(data.subjects);
-        if (data.cards) setCards(data.cards);
-        if (data.logs) setLogs(data.logs);
+        if (Array.isArray(data.subjects)) setSubjects(data.subjects);
+        if (Array.isArray(data.cards)) setCards(data.cards);
+        if (Array.isArray(data.logs)) setLogs(data.logs);
         if (data.stats) setStats(data.stats);
-        if (data.isPro !== undefined) setIsPro(data.isPro);
+        // Never trust isPro from localStorage in cloud mode — always verify from server
+        if (!isCloudMode && data.isPro !== undefined) setIsPro(Boolean(data.isPro));
       }
       const savedTheme = localStorage.getItem(THEME_STORAGE_KEY);
       if (savedTheme) {
@@ -267,25 +402,124 @@ export default function StackRecallApp() {
         document.documentElement.setAttribute('data-theme', 'dark');
       }
     } catch (e) {
-      console.warn('StackRecall: failed to read localStorage', e);
+      console.warn('StackRecall: failed to read local cache', e);
     }
-  }, []);
+  }, [cacheStorageKey, isCloudMode]);
 
-  // ── Persist to LocalStorage ─────────────────────────────────────
+  // ── Multi-User Cloud Bootstrap Sync (Single Round-Trip /api/v1/sync) ──
+  const runCloudSync = async (isCancelled = () => false) => {
+    if (!isCloudMode) return;
+    try {
+      setIsSyncing(true);
+      setSyncError(null);
+      const syncRes = await apiSyncBootstrap();
+      if (isCancelled()) return;
+
+      if (!syncRes.ok) {
+        setIsCloudSynced(false);
+        setSyncError(syncRes.error || 'Could not reach your private cloud workspace.');
+        return;
+      }
+
+      const payload = syncRes.data || {};
+      setCurrentUserProfile(payload.user || null);
+      setIsPro(Boolean(payload.isPro));
+
+      const nextSubjects = Array.isArray(payload.subjects) ? payload.subjects : [];
+      const nextCards = Array.isArray(payload.cards) ? payload.cards : [];
+      const nextLogs = Array.isArray(payload.logs) ? payload.logs : [];
+      setSubjects(nextSubjects);
+      setCards(nextCards);
+      setLogs(nextLogs);
+      setStats(payload.stats || emptyStats());
+      setLastSyncCursor(payload.serverTime || new Date().toISOString());
+      setIsCloudSynced(true);
+
+      if (nextSubjects.length > 0) {
+        setPfSubjectId(prev => (nextSubjects.some(s => s.id === prev) ? prev : nextSubjects[0].id));
+      }
+    } catch (err) {
+      if (!isCancelled()) {
+        setIsCloudSynced(false);
+        setSyncError(err?.message || 'Cloud sync failed.');
+      }
+    } finally {
+      if (!isCancelled()) setIsSyncing(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!isMounted || !isCloudMode) return;
+    let cancelled = false;
+    runCloudSync(() => cancelled);
+    return () => {
+      cancelled = true;
+    };
+  }, [isMounted, isCloudMode, activeUserId]);
+
+  // ── Keep pfSubjectId Valid When User Subjects Change ────────────
+  useEffect(() => {
+    if (subjects.length > 0 && !subjects.some(s => s.id === pfSubjectId)) {
+      setPfSubjectId(subjects[0].id);
+    }
+  }, [subjects, pfSubjectId]);
+
+  // ── Persist User-Scoped Local Cache ─────────────────────────────
   useEffect(() => {
     if (!isMounted) return;
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      const payload = {
         subjects,
         cards,
         logs,
         stats,
-        isPro
-      }));
+        cachedAt: lastSyncCursor || new Date().toISOString()
+      };
+      // Only cache isPro in local-dev sandbox; cloud mode ALWAYS reads authoritative isPro from DB
+      if (!isCloudMode) {
+        payload.isPro = isPro;
+      }
+      localStorage.setItem(cacheStorageKey, JSON.stringify(payload));
     } catch (e) {
-      console.warn('StackRecall: failed to write localStorage', e);
+      console.warn('StackRecall: failed to write local cache', e);
     }
-  }, [subjects, cards, logs, stats, isPro, isMounted]);
+  }, [subjects, cards, logs, stats, isPro, isMounted, isCloudMode, cacheStorageKey, lastSyncCursor]);
+
+  // ── Sign Out & Clear Device Cache (Shared-Device Privacy) ───────
+  const handleCleanSignOut = async () => {
+    try {
+      localStorage.removeItem(cacheStorageKey);
+    } catch (_) {}
+    if (onSignOut) {
+      await onSignOut({ redirectUrl: '/' });
+    }
+  };
+
+  // ── Permanent Account Deletion (App Store / Play Store Ready) ───
+  const handleDeleteAccount = async () => {
+    if (deleteConfirmText.trim().toUpperCase() !== 'DELETE') {
+      alert('Please type DELETE to permanently erase your account and all data.');
+      return;
+    }
+    try {
+      setIsDeletingAccount(true);
+      const res = await apiDeleteAccount();
+      if (!res.ok) {
+        throw new Error(res.error || 'Could not delete account.');
+      }
+      try {
+        localStorage.removeItem(cacheStorageKey);
+      } catch (_) {}
+      setShowAccountModal(false);
+      if (onSignOut) {
+        await onSignOut({ redirectUrl: '/' });
+      }
+    } catch (err) {
+      alert('Account deletion failed: ' + err.message);
+    } finally {
+      setIsDeletingAccount(false);
+    }
+  };
 
   // ── Theme Switcher ──────────────────────────────────────────────
   const toggleTheme = () => {
@@ -307,7 +541,7 @@ export default function StackRecallApp() {
   const recordLog = (type, subjectId, title, details, badge = '📝 Log') => {
     const subj = subjects.find(s => s.id === subjectId);
     const newLog = {
-      id: 'log-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+      id: makeClientId('log'),
       timestamp: Date.now(),
       type,
       subjectId: subjectId || 'general',
@@ -317,6 +551,11 @@ export default function StackRecallApp() {
       badge
     };
     setLogs(prev => [newLog, ...prev]);
+    if (isCloudMode) {
+      apiCreateLog(newLog).then(res => {
+        if (!res.ok) console.warn('[StackRecall] Failed to persist log:', res.error);
+      }).catch(() => {});
+    }
   };
 
   // ── Checkpoint 6: Spaced-Decay Retention (Kukushkin Formula) ────
@@ -490,10 +729,18 @@ export default function StackRecallApp() {
   const handleFinishSprint = () => {
     setIsSprintRunning(false);
     const completedMinutes = Math.max(1, Math.round((sprintDurationSeconds - sprintTimeRemaining) / 60));
-    setStats(prev => ({
-      ...prev,
-      totalSprintMinutes: prev.totalSprintMinutes + completedMinutes
-    }));
+    setStats(prev => {
+      const nextStats = {
+        ...prev,
+        totalSprintMinutes: prev.totalSprintMinutes + completedMinutes
+      };
+      if (isCloudMode) {
+        apiSaveStats(nextStats).then(res => {
+          if (!res.ok) showToast('⚠️ Could not sync sprint stats: ' + res.error);
+        }).catch(() => {});
+      }
+      return nextStats;
+    });
 
     recordLog('SPRINT_FINISH', pfSubjectId, `Completed Sprint (${completedMinutes}m)`, `Target: ${pfTarget}`, '🏆 Done');
 
@@ -524,9 +771,15 @@ export default function StackRecallApp() {
       return;
     }
 
+    if (!isPro && cards.length >= 15) {
+      showToast('⚠️ Free tier is limited to 15 concepts in the permanent stack. Upgrade to Pro for unlimited memory.');
+      setShowProModal(true);
+      return;
+    }
+
     const targetSubj = subjects.find(s => s.id === pfSubjectId);
     const newCard = {
-      id: 'card-' + Date.now(),
+      id: makeClientId('card'),
       concept: pfTarget.trim(),
       subjectId: pfSubjectId,
       subjectName: targetSubj ? targetSubj.name : 'General',
@@ -541,16 +794,44 @@ export default function StackRecallApp() {
       isPinned: false
     };
 
+    const prevStatsSnapshot = stats;
     setCards(prev => [newCard, ...prev]);
-    setStats(prev => ({
-      ...prev,
-      totalStacked: prev.totalStacked + 1,
-      lastStudyDate: new Date().toDateString()
-    }));
+    setStats(prev => {
+      const nextStats = {
+        ...prev,
+        totalStacked: prev.totalStacked + 1,
+        lastStudyDate: new Date().toDateString()
+      };
+      if (isCloudMode) {
+        apiSaveStats(nextStats).then(res => {
+          if (!res.ok) console.warn('[StackRecall] Failed to persist stats:', res.error);
+        }).catch(() => {});
+      }
+      return nextStats;
+    });
 
     recordLog('BLURT_STACK', pfSubjectId, 'Pushed to Knowledge Stack', `${newCard.concept} (${newCard.feynman.length} chars)`, '◆ Stack');
     playStackSound();
     showToast(`"${newCard.concept}" Stacked into Stage 1!`);
+
+    if (isCloudMode) {
+      apiCreateCard(newCard).then(res => {
+        if (!res.ok) {
+          setCards(prev => prev.filter(c => c.id !== newCard.id));
+          setStats(prevStatsSnapshot);
+          if (res.code === 'FREE_LIMIT_EXCEEDED' || res.data?.error === 'FREE_LIMIT_EXCEEDED') {
+            showToast('⚠️ ' + (res.error || 'Free tier limit reached'));
+            setShowProModal(true);
+          } else {
+            showToast('⚠️ Could not save card to cloud: ' + (res.error || 'Server error'));
+          }
+          return;
+        }
+        if (res.data?.card) {
+          setCards(prev => prev.map(c => c.id === newCard.id ? res.data.card : c));
+        }
+      }).catch(() => {});
+    }
 
     // Checkpoint 8: Mandatory 5-Minute Diffuse Mode Recovery
     setDiffuseTimeRemaining(300);
@@ -593,7 +874,16 @@ export default function StackRecallApp() {
       ]
     };
 
+    const previousCard = activeRecallCard;
     setCards(prev => prev.map(c => c.id === activeRecallCard.id ? updatedCard : c));
+    if (isCloudMode) {
+      apiUpdateCard(activeRecallCard.id, updatedCard).then(res => {
+        if (!res.ok) {
+          setCards(prev => prev.map(c => c.id === previousCard.id ? previousCard : c));
+          showToast('⚠️ Failed to sync recall grade: ' + (res.error || 'Server error'));
+        }
+      }).catch(() => {});
+    }
     recordLog('RECALL_GRADE', activeRecallCard.subjectId, `Graded Recall: ${activeRecallCard.concept}`, `Result: ${rating.toUpperCase()} • Moved to ${STAGE_LABELS[newStage]}`, '⚡ Recall');
     playStackSound();
     showToast(`Graded "${rating.toUpperCase()}"! Retention refilled to 100%.`);
@@ -655,7 +945,16 @@ export default function StackRecallApp() {
       ]
     };
 
+    const previousCard = card;
     setCards(prev => prev.map(c => c.id === card.id ? updatedCard : c));
+    if (isCloudMode) {
+      apiUpdateCard(card.id, updatedCard).then(res => {
+        if (!res.ok) {
+          setCards(prev => prev.map(c => c.id === previousCard.id ? previousCard : c));
+          showToast('⚠️ Failed to sync recall grade: ' + (res.error || 'Server error'));
+        }
+      }).catch(() => {});
+    }
     recordLog('RECALL_GRADE', card.subjectId, `Graded Recall: ${card.concept}`, `Result: ${rating.toUpperCase()} • Moved to ${STAGE_LABELS[newStage]}`, '⚡ Recall');
 
     if (recallIndex + 1 < recallQueue.length) {
@@ -673,11 +972,20 @@ export default function StackRecallApp() {
   const deleteCard = (cardId, e) => {
     e?.stopPropagation?.();
     if (confirm('Delete this concept from your Knowledge Stack?')) {
+      const prevCards = cards;
       const c = cards.find(item => item.id === cardId);
       setCards(prev => prev.filter(item => item.id !== cardId));
       if (c) recordLog('CARD_DELETE', c.subjectId, `Deleted Concept: ${c.concept}`, '', '🗑️ Delete');
       showToast('Card deleted.');
       if (activeRecallCard?.id === cardId) setActiveRecallCard(null);
+      if (isCloudMode) {
+        apiDeleteCard(cardId).then(res => {
+          if (!res.ok) {
+            setCards(prevCards);
+            showToast('⚠️ Could not delete card from cloud: ' + (res.error || 'Server error'));
+          }
+        }).catch(() => {});
+      }
     }
   };
 
@@ -706,19 +1014,35 @@ export default function StackRecallApp() {
       return;
     }
     if (editingSubject) {
-      setSubjects(prev => prev.map(s => s.id === editingSubject.id ? {
-        ...s,
+      const updatedSubj = {
         name: subjFormName.trim(),
         icon: subjFormIcon || '📁',
         color: subjFormColor || '#6366F1',
         desc: subjFormDesc.trim()
-      } : s));
+      };
+      const prevSubjects = subjects;
+      const prevCards = cards;
+      setSubjects(prev => prev.map(s => s.id === editingSubject.id ? { ...s, ...updatedSubj } : s));
       setCards(prev => prev.map(c => c.subjectId === editingSubject.id ? { ...c, subjectName: subjFormName.trim() } : c));
       recordLog('SUBJECT_EDIT', editingSubject.id, `Updated Subject: ${subjFormName}`, subjFormDesc, '📁 Subject');
       showToast(`Subject "${subjFormName}" updated.`);
+      if (isCloudMode) {
+        apiUpdateSubject(editingSubject.id, updatedSubj).then(res => {
+          if (!res.ok) {
+            setSubjects(prevSubjects);
+            setCards(prevCards);
+            showToast('⚠️ Could not update subject: ' + (res.error || 'Server error'));
+          }
+        }).catch(() => {});
+      }
     } else {
+      if (!isPro && subjects.length >= 3) {
+        showToast('⚠️ Free tier is limited to 3 subjects. Upgrade to Pro for unlimited workspaces.');
+        setShowProModal(true);
+        return;
+      }
       const newSubj = {
-        id: 'subj-' + Date.now(),
+        id: makeClientId('subj'),
         name: subjFormName.trim(),
         icon: subjFormIcon || '📁',
         color: subjFormColor || '#6366F1',
@@ -728,14 +1052,43 @@ export default function StackRecallApp() {
       setSubjects(prev => [...prev, newSubj]);
       recordLog('SUBJECT_CREATE', newSubj.id, `Created Subject Folder: ${newSubj.name}`, newSubj.desc, '📁 Subject');
       showToast(`New Subject "${newSubj.name}" created!`);
+      if (isCloudMode) {
+        apiCreateSubject(newSubj).then(res => {
+          if (!res.ok) {
+            setSubjects(prev => prev.filter(s => s.id !== newSubj.id));
+            if (res.code === 'FREE_LIMIT_EXCEEDED' || res.data?.error === 'FREE_LIMIT_EXCEEDED') {
+              showToast('⚠️ ' + (res.error || 'Free tier limit reached'));
+              setShowProModal(true);
+            } else {
+              showToast('⚠️ Could not create subject: ' + (res.error || 'Server error'));
+            }
+            return;
+          }
+          if (res.data?.subject) {
+            setSubjects(prev => prev.map(s => s.id === newSubj.id ? res.data.subject : s));
+          }
+        }).catch(() => {});
+      }
     }
     setShowSubjectModal(false);
   };
 
   const handleDeleteSubject = (subjId) => {
-    if (confirm('Delete this subject folder? Existing cards will remain in All Subjects.')) {
+    if (confirm('Delete this subject folder? All concept cards inside this subject will also be deleted.')) {
+      const prevSubjects = subjects;
+      const prevCards = cards;
       setSubjects(prev => prev.filter(s => s.id !== subjId));
+      setCards(prev => prev.filter(c => c.subjectId !== subjId));
       if (selectedSubjectId === subjId) setSelectedSubjectId('all');
+      if (isCloudMode) {
+        apiDeleteSubject(subjId).then(res => {
+          if (!res.ok) {
+            setSubjects(prevSubjects);
+            setCards(prevCards);
+            showToast('⚠️ Could not delete subject: ' + (res.error || 'Server error'));
+          }
+        }).catch(() => {});
+      }
       showToast('Subject folder deleted.');
       setShowSubjectModal(false);
     }
@@ -787,31 +1140,150 @@ export default function StackRecallApp() {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = (evt) => {
+    reader.onload = async (evt) => {
       try {
         const data = JSON.parse(evt.target.result);
-        if (data.cards) setCards(data.cards);
-        if (data.subjects) setSubjects(data.subjects);
-        if (data.logs) setLogs(data.logs);
-        if (data.stats) setStats(data.stats);
-        showToast('Data imported successfully!');
+        if (!isCloudMode) {
+          if (Array.isArray(data.cards)) setCards(data.cards);
+          if (Array.isArray(data.subjects)) setSubjects(data.subjects);
+          if (Array.isArray(data.logs)) setLogs(data.logs);
+          if (data.stats) setStats(data.stats);
+          showToast('Data imported successfully!');
+          return;
+        }
+
+        // Cloud mode: assign fresh unique IDs per account so imports never collide across users
+        const subjIdMap = new Map();
+        const importedSubjects = Array.isArray(data.subjects) ? data.subjects : [];
+        for (const s of importedSubjects) {
+          const freshId = makeClientId('subj');
+          subjIdMap.set(s.id, freshId);
+          const created = await apiCreateSubject({ ...s, id: freshId });
+          if (!created.ok && created.code === 'FREE_LIMIT_EXCEEDED') {
+            showToast('⚠️ ' + created.error);
+            setShowProModal(true);
+            break;
+          }
+        }
+
+        const importedCards = Array.isArray(data.cards) ? data.cards : [];
+        if (importedCards.length > 0) {
+          const mappedCards = importedCards.map(c => ({
+            ...c,
+            id: makeClientId('card'),
+            subjectId: subjIdMap.get(c.subjectId) || subjects[0]?.id || 'general'
+          }));
+          const batchRes = await apiBatchSaveCards(mappedCards);
+          if (!batchRes.ok) {
+            showToast('⚠️ Import limit or error: ' + (batchRes.error || 'Failed to save cards'));
+            if (batchRes.code === 'FREE_LIMIT_EXCEEDED') setShowProModal(true);
+          }
+        }
+
+        await runCloudSync();
+        showToast('Backup imported to your private cloud stack!');
       } catch (err) {
         alert('Invalid JSON file format.');
+      } finally {
+        e.target.value = '';
       }
     };
     reader.readAsText(file);
   };
 
-  // ── Pro Activation ──────────────────────────────────────────────
-  const handleActivatePro = () => {
-    if (!licenseInput.trim()) {
-      alert('Please enter a license key.');
-      return;
+  // ── Real Razorpay Checkout & Pro Activation ──────────────────────
+  const handleRazorpayCheckout = async (plan = 'pro_lifetime') => {
+    try {
+      setIsPaymentProcessing(true);
+      showToast('Initiating secure Razorpay checkout...');
+
+      const orderRes = await apiCreateRazorpayOrder(plan);
+      if (!orderRes.ok) {
+        if (orderRes.status === 401) {
+          showToast('⚠️ Please sign in first to upgrade to Pro.');
+          return;
+        }
+        throw new Error(orderRes.error || 'Failed to initialize payment');
+      }
+
+      const { orderId, amount, currency, keyId, isSimulated, prefill } = orderRes.data;
+
+      // Handle Simulated/Dev Mode
+      if (isSimulated) {
+        const confirmSim = confirm(
+          `[Razorpay Dev Mode]\nSimulate successful payment for ${plan === 'pro_annual' ? '₹499 Annual Plan' : '₹999 Lifetime Access'}?\n\n(Click OK to verify and activate Pro immediately).`
+        );
+        if (confirmSim) {
+          const verifyRes = await apiVerifyPayment({
+            razorpay_order_id: orderId,
+            razorpay_payment_id: `pay_sim_${Date.now()}`,
+            razorpay_signature: 'simulated_dev_signature',
+            plan
+          });
+          if (verifyRes.ok) {
+            setIsPro(true);
+            recordLog('PRO_ACTIVATED', 'general', '👑 Upgraded to StackRecall Pro', `Activated ${plan} via Razorpay.`, '👑 Pro');
+            showToast('👑 Welcome to StackRecall Pro! Unlimited power activated.');
+            setShowProModal(false);
+          } else {
+            alert('Verification notice: ' + (verifyRes.error || 'Failed'));
+          }
+        }
+        return;
+      }
+
+      // Live Razorpay Checkout
+      const scriptReady = await loadRazorpayScript();
+      if (!scriptReady || !window.Razorpay) {
+        throw new Error('Could not load Razorpay checkout script. Please check your internet connection.');
+      }
+
+      const options = {
+        key: keyId,
+        amount,
+        currency,
+        name: 'StackRecall Pro',
+        description: plan === 'pro_annual' ? 'Annual Membership' : 'Lifetime Founder Pass',
+        image: '/favicon.svg',
+        order_id: orderId,
+        handler: async function (response) {
+          showToast('Verifying payment signature with server...');
+          const verifyRes = await apiVerifyPayment({
+            razorpay_order_id: response.razorpay_order_id,
+            razorpay_payment_id: response.razorpay_payment_id,
+            razorpay_signature: response.razorpay_signature,
+            plan
+          });
+
+          if (verifyRes.ok) {
+            setIsPro(true);
+            recordLog('PRO_ACTIVATED', 'general', '👑 Upgraded to StackRecall Pro', `Verified payment ${response.razorpay_payment_id}`, '👑 Pro');
+            showToast('👑 Payment Successful! Welcome to StackRecall Pro.');
+            setShowProModal(false);
+          } else {
+            alert('Payment verification failed: ' + (verifyRes.error || 'Unknown error'));
+          }
+        },
+        prefill: {
+          name: prefill?.name || '',
+          email: prefill?.email || ''
+        },
+        theme: {
+          color: '#6366F1'
+        }
+      };
+
+      const rzp = new window.Razorpay(options);
+      rzp.on('payment.failed', function (resp) {
+        alert('Payment failed: ' + (resp.error?.description || 'Payment rejected'));
+      });
+      rzp.open();
+    } catch (err) {
+      console.error('Checkout error:', err);
+      showToast('⚠️ Checkout notice: ' + err.message);
+    } finally {
+      setIsPaymentProcessing(false);
     }
-    setIsPro(true);
-    showToast('👑 StackRecall Pro Activated! Unlimited Power Unlocked.');
-    setShowProModal(false);
-    setLicenseInput('');
   };
 
   // ── Checkpoint 8: Dev Bar Mechanics Simulator ───────────────────
@@ -826,6 +1298,10 @@ export default function StackRecallApp() {
   };
 
   const resetDemoCards = () => {
+    if (isCloudMode) {
+      showToast('Demo reset is disabled for live cloud accounts.');
+      return;
+    }
     setCards(INITIAL_CARDS);
     showToast('🔄 Demo cards reset with test decay intervals.');
   };
@@ -1034,6 +1510,19 @@ export default function StackRecallApp() {
               <span className="text-text-ter text-[10px]">({logs.length})</span>
             </Button>
 
+            {/* Help & Science Center */}
+            <Link href="/help">
+              <Button
+                variant="secondary"
+                size="sm"
+                className="text-xs px-2 sm:px-3 gap-1.5 hidden sm:inline-flex"
+                title="Neuroscience Guide & Help Center"
+              >
+                <HelpCircle className="w-3.5 h-3.5 text-indigo-400" />
+                <span className="hidden md:inline">Help</span>
+              </Button>
+            </Link>
+
             {/* Pro Upgrade / Badge */}
             {!isPro ? (
               <Button
@@ -1058,6 +1547,15 @@ export default function StackRecallApp() {
                 <span className="hidden sm:inline">Pro</span>
               </Button>
             )}
+
+            {/* Clerk Multi-User Authentication Controls */}
+            <AuthControls
+              isCloudSynced={isCloudSynced}
+              isSyncing={isSyncing}
+              syncError={syncError}
+              onRetrySync={() => runCloudSync()}
+              onOpenAccount={isCloudMode ? () => { setDeleteConfirmText(''); setShowAccountModal(true); } : null}
+            />
 
             {/* Export JSON Button */}
             <Button
@@ -1084,6 +1582,32 @@ export default function StackRecallApp() {
 
       {/* ═══════════════ MAIN VIEWPORT CONTAINER ═══════════════ */}
       <main className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-5 sm:py-8">
+
+        {/* Cloud Sync Error or Local Dev Mode Notice */}
+        {isCloudMode && syncError && (
+          <div className="mb-5 p-3.5 rounded-xl border border-red-500/30 bg-red-500/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-red-300 shadow-sm animate-fade-in">
+            <div className="flex items-center gap-2.5">
+              <AlertCircle className="w-4 h-4 text-red-400 flex-shrink-0" />
+              <span>
+                <strong className="text-foreground">Sync Notice:</strong> {syncError}
+              </span>
+            </div>
+            <Button variant="secondary" size="xs" onClick={() => runCloudSync()}>
+              Retry Sync
+            </Button>
+          </div>
+        )}
+
+        {!isCloudMode && (
+          <div className="mb-5 p-3.5 rounded-xl border border-amber-500/30 bg-amber-500/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-200 shadow-sm animate-fade-in">
+            <div className="flex items-center gap-2.5">
+              <Cloud className="w-4 h-4 text-amber-400 flex-shrink-0" />
+              <span>
+                <strong className="text-foreground">Local Developer Sandbox:</strong> Add Clerk and Supabase keys to <code className="px-1 py-0.5 rounded bg-surface border border-subtle">.env.local</code> to activate private multi-user login and cloud storage.
+              </span>
+            </div>
+          </div>
+        )}
 
         {/* ── VIEW 1: COMMAND DECK ── */}
         {currentView === 'command-deck' && (
@@ -2361,68 +2885,70 @@ export default function StackRecallApp() {
       )}
 
       {/* ═══════════════ CHECKPOINT 8: DEV BAR MECHANICS SIMULATOR ═══════════════ */}
-      <div className="fixed bottom-4 left-4 z-40">
-        {!devBarExpanded ? (
-          <button
-            onClick={() => setDevBarExpanded(true)}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-elevated/90 hover:bg-elevated border border-indigo-500/40 text-[11px] font-bold text-indigo-300 shadow-xl backdrop-blur-md transition-all hover:scale-105"
-            title="Open Learning Science Test Dev Bar"
-          >
-            <Wrench className="w-3 h-3 text-indigo-400" />
-            <span>Test Learning Mechanics</span>
-          </button>
-        ) : (
-          <div className="rounded-2xl border border-indigo-500/40 bg-elevated/95 p-3.5 shadow-2xl backdrop-blur-xl space-y-2.5 max-w-xs animate-fade-in text-xs">
-            <div className="flex items-center justify-between border-b border-subtle pb-2">
-              <span className="font-bold text-foreground flex items-center gap-1.5 text-indigo-400">
-                <Brain className="w-3.5 h-3.5" />
-                <span>Learning Science Dev Bar</span>
-              </span>
-              <button
-                onClick={() => setDevBarExpanded(false)}
-                className="text-text-ter hover:text-foreground p-0.5"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
+      {process.env.NODE_ENV !== 'production' && (
+        <div className="fixed bottom-4 left-4 z-40">
+          {!devBarExpanded ? (
+            <button
+              onClick={() => setDevBarExpanded(true)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-elevated/90 hover:bg-elevated border border-indigo-500/40 text-[11px] font-bold text-indigo-300 shadow-xl backdrop-blur-md transition-all hover:scale-105"
+              title="Open Learning Science Test Dev Bar (Development Only)"
+            >
+              <Wrench className="w-3 h-3 text-indigo-400" />
+              <span>Test Learning Mechanics</span>
+            </button>
+          ) : (
+            <div className="rounded-2xl border border-indigo-500/40 bg-elevated/95 p-3.5 shadow-2xl backdrop-blur-xl space-y-2.5 max-w-xs animate-fade-in text-xs">
+              <div className="flex items-center justify-between border-b border-subtle pb-2">
+                <span className="font-bold text-foreground flex items-center gap-1.5 text-indigo-400">
+                  <Brain className="w-3.5 h-3.5" />
+                  <span>Learning Science Dev Bar</span>
+                </span>
+                <button
+                  onClick={() => setDevBarExpanded(false)}
+                  className="text-text-ter hover:text-foreground p-0.5"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <p className="text-[10px] text-text-sub leading-snug">
+                Instant QA testing triggers to audit hippocampal gap pauses and spaced retention decay without waiting 24 hours:
+              </p>
+
+              <div className="space-y-1.5 pt-1">
+                <Button
+                  size="xs"
+                  onClick={triggerManualGapPause}
+                  className="w-full text-xs font-semibold gap-1.5 justify-start bg-purple-600 hover:bg-purple-500"
+                >
+                  <Brain className="w-3.5 h-3.5" />
+                  <span>Trigger Gap Pause Now (15s)</span>
+                </Button>
+
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={simulateTimeDecay24h}
+                  className="w-full text-xs font-semibold gap-1.5 justify-start border-amber-500/40 text-amber-400 hover:bg-amber-500/10"
+                >
+                  <Clock className="w-3.5 h-3.5" />
+                  <span>Simulate +24h Memory Decay</span>
+                </Button>
+
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={resetDemoCards}
+                  className="w-full text-[11px] text-text-ter hover:text-foreground justify-start gap-1.5"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  <span>Reset Demo Cards</span>
+                </Button>
+              </div>
             </div>
-
-            <p className="text-[10px] text-text-sub leading-snug">
-              Instant QA testing triggers to audit hippocampal gap pauses and spaced retention decay without waiting 24 hours:
-            </p>
-
-            <div className="space-y-1.5 pt-1">
-              <Button
-                size="xs"
-                onClick={triggerManualGapPause}
-                className="w-full text-xs font-semibold gap-1.5 justify-start bg-purple-600 hover:bg-purple-500"
-              >
-                <Brain className="w-3.5 h-3.5" />
-                <span>Trigger Gap Pause Now (15s)</span>
-              </Button>
-
-              <Button
-                size="xs"
-                variant="outline"
-                onClick={simulateTimeDecay24h}
-                className="w-full text-xs font-semibold gap-1.5 justify-start border-amber-500/40 text-amber-400 hover:bg-amber-500/10"
-              >
-                <Clock className="w-3.5 h-3.5" />
-                <span>Simulate +24h Memory Decay</span>
-              </Button>
-
-              <Button
-                size="xs"
-                variant="ghost"
-                onClick={resetDemoCards}
-                className="w-full text-[11px] text-text-ter hover:text-foreground justify-start gap-1.5"
-              >
-                <RefreshCw className="w-3 h-3" />
-                <span>Reset Demo Cards</span>
-              </Button>
-            </div>
-          </div>
-        )}
-      </div>
+          )}
+        </div>
+      )}
 
       {/* ═══════════════ MODAL: LOGS AUDIT TRAIL ═══════════════ */}
       <Dialog open={showLogModal} onOpenChange={setShowLogModal}>
@@ -2497,11 +3023,11 @@ export default function StackRecallApp() {
         </DialogContent>
       </Dialog>
 
-      {/* ═══════════════ MODAL: GO PRO ═══════════════ */}
+      {/* ═══════════════ MODAL: GO PRO (RAZORPAY INTEGRATION) ═══════════════ */}
       <Dialog open={showProModal} onOpenChange={setShowProModal}>
         <DialogHeader>
-          <DialogTitle className="text-amber-400">
-            <Crown className="w-5 h-5" />
+          <DialogTitle className="text-amber-400 flex items-center gap-2">
+            <Crown className="w-5 h-5 text-amber-400" />
             <span>StackRecall Pro Membership</span>
           </DialogTitle>
           <button
@@ -2513,44 +3039,140 @@ export default function StackRecallApp() {
         </DialogHeader>
 
         <DialogContent className="space-y-4">
-          <div className="p-4 rounded-xl border border-amber-500/30 bg-amber-500/10 space-y-1">
-            <h4 className="font-bold text-sm text-amber-300">Unlock Unlimited Cognitive Potential</h4>
-            <p className="text-xs text-text-sub">Engineered for serious learners, engineers, and researchers.</p>
-          </div>
+          {isPro ? (
+            <div className="space-y-4 py-2">
+              <div className="p-4 rounded-xl border border-emerald-500/30 bg-emerald-500/10 flex items-center gap-3">
+                <CheckCircle2 className="w-7 h-7 text-emerald-400 flex-shrink-0" />
+                <div>
+                  <h4 className="font-bold text-sm text-emerald-300">Active Pro Membership</h4>
+                  <p className="text-xs text-emerald-400/80">You have full lifetime access to all neuroscience tools, unlimited workspaces, and cloud synchronization.</p>
+                </div>
+              </div>
 
-          <div className="space-y-2.5 text-xs text-text-sub">
-            <div className="flex items-center gap-2">
-              <Check className="w-4 h-4 text-emerald-400 flex-shrink-0" />
-              <span>Unlimited Subject Workspaces</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <Check className="w-4 h-4 text-emerald-400 flex-shrink-0" />
-              <span>Complete Local & Cloud Synchronization</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <Check className="w-4 h-4 text-emerald-400 flex-shrink-0" />
-              <span>Full Activity Audit Trail & CSV Export</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <Check className="w-4 h-4 text-emerald-400 flex-shrink-0" />
-              <span>Custom Spaced Repetition Multipliers</span>
-            </div>
-          </div>
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                <div className="p-3 rounded-lg border border-subtle bg-surface">
+                  <span className="text-[10px] text-text-ter uppercase font-bold">Workspace Limit</span>
+                  <p className="font-bold text-foreground">Unlimited</p>
+                </div>
+                <div className="p-3 rounded-lg border border-subtle bg-surface">
+                  <span className="text-[10px] text-text-ter uppercase font-bold">Concept Capacity</span>
+                  <p className="font-bold text-foreground">Unlimited</p>
+                </div>
+              </div>
 
-          <div className="pt-2 border-t border-subtle space-y-2">
-            <label className="text-xs font-semibold text-foreground">Activate License Key</label>
-            <div className="flex gap-2">
-              <Input
-                placeholder="PRO-XXXX-XXXX-XXXX"
-                value={licenseInput}
-                onChange={(e) => setLicenseInput(e.target.value)}
-                className="font-mono text-xs uppercase"
-              />
-              <Button onClick={handleActivatePro} className="font-semibold text-xs px-4 bg-amber-500 hover:bg-amber-400 text-black">
-                Activate
+              <Button
+                onClick={() => setShowProModal(false)}
+                className="w-full text-xs font-semibold bg-indigo-600 hover:bg-indigo-500"
+              >
+                Back to Learning OS
               </Button>
             </div>
-          </div>
+          ) : (
+            <div className="space-y-4">
+              <div className="p-3.5 rounded-xl border border-amber-500/30 bg-amber-500/10 space-y-1">
+                <div className="flex items-center justify-between">
+                  <h4 className="font-bold text-sm text-amber-300">Unlock Unlimited Cognitive Capacity</h4>
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-400 text-black">
+                    50% OFF
+                  </span>
+                </div>
+                <p className="text-xs text-text-sub leading-snug">
+                  Designed for software engineers, medical professionals, researchers, and accelerated self-taught learners.
+                </p>
+              </div>
+
+              {/* Plan Choice Cards */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                <div
+                  onClick={() => setSelectedProPlan('pro_lifetime')}
+                  className={`p-3.5 rounded-xl border cursor-pointer transition-all ${
+                    selectedProPlan === 'pro_lifetime'
+                      ? 'border-amber-400 bg-amber-500/10 shadow-md ring-1 ring-amber-400/50'
+                      : 'border-subtle bg-surface hover:border-text-ter'
+                  }`}
+                >
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="font-bold text-xs text-foreground">Lifetime Founder</span>
+                    <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-400">BEST VALUE</span>
+                  </div>
+                  <div className="flex items-baseline gap-1.5 my-1">
+                    <span className="text-xl font-extrabold text-foreground">₹999</span>
+                    <span className="text-xs text-text-ter line-through">₹1,999</span>
+                    <span className="text-[10px] text-text-sub">one-time</span>
+                  </div>
+                  <p className="text-[10px] text-text-sub">Pay once, own forever. All future updates included.</p>
+                </div>
+
+                <div
+                  onClick={() => setSelectedProPlan('pro_annual')}
+                  className={`p-3.5 rounded-xl border cursor-pointer transition-all ${
+                    selectedProPlan === 'pro_annual'
+                      ? 'border-indigo-400 bg-indigo-500/10 shadow-md ring-1 ring-indigo-400/50'
+                      : 'border-subtle bg-surface hover:border-text-ter'
+                  }`}
+                >
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="font-bold text-xs text-foreground">Annual Access</span>
+                  </div>
+                  <div className="flex items-baseline gap-1.5 my-1">
+                    <span className="text-xl font-extrabold text-foreground">₹499</span>
+                    <span className="text-[10px] text-text-sub">/ year</span>
+                  </div>
+                  <p className="text-[10px] text-text-sub">Billed yearly. Cancel anytime with 1 click.</p>
+                </div>
+              </div>
+
+              {/* Features List */}
+              <div className="space-y-2 text-xs text-text-sub pt-1">
+                <div className="flex items-center gap-2">
+                  <Check className="w-4 h-4 text-emerald-400 flex-shrink-0" />
+                  <span><strong>Unlimited</strong> Subject Workspaces (Free tier capped at 3)</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Check className="w-4 h-4 text-emerald-400 flex-shrink-0" />
+                  <span><strong>Unlimited</strong> Permanent Stack Concepts (Free tier capped at 15)</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Check className="w-4 h-4 text-emerald-400 flex-shrink-0" />
+                  <span><strong>Cross-Device Cloud Sync</strong> with instant device backup</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Check className="w-4 h-4 text-emerald-400 flex-shrink-0" />
+                  <span><strong>Full Activity Audit Trail</strong> & CSV / JSON analytics export</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Check className="w-4 h-4 text-emerald-400 flex-shrink-0" />
+                  <span><strong>Adaptive Spaced Retention Multipliers</strong> (Kukushkin Formula)</span>
+                </div>
+              </div>
+
+              {/* Checkout Action Button */}
+              <div className="pt-2 border-t border-subtle space-y-2">
+                <Button
+                  onClick={() => handleRazorpayCheckout(selectedProPlan)}
+                  disabled={isPaymentProcessing}
+                  className="w-full font-bold text-xs py-2.5 bg-gradient-to-r from-amber-500 to-amber-400 hover:from-amber-400 hover:to-amber-300 text-black shadow-lg shadow-amber-500/20 gap-2 transition-all hover:scale-[1.01]"
+                >
+                  {isPaymentProcessing ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Processing Checkout...</span>
+                    </>
+                  ) : (
+                    <>
+                      <CreditCard className="w-4 h-4" />
+                      <span>
+                        Upgrade Now — {selectedProPlan === 'pro_annual' ? '₹499/yr' : '₹999 Lifetime'} via Razorpay
+                      </span>
+                    </>
+                  )}
+                </Button>
+                <p className="text-[10px] text-center text-text-ter">
+                  🔒 Secured by Razorpay • UPI, Cards, Netbanking & Wallets supported
+                </p>
+              </div>
+            </div>
+          )}
         </DialogContent>
       </Dialog>
 
@@ -2649,6 +3271,73 @@ export default function StackRecallApp() {
           </Button>
         </DialogFooter>
       </Dialog>
+
+      {/* ═══════════════ MODAL: ACCOUNT, PRIVACY & DATA DELETION ═══════════════ */}
+      {isCloudMode && (
+        <Dialog open={showAccountModal} onOpenChange={setShowAccountModal}>
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Shield className="w-5 h-5 text-indigo-400" />
+              <span>Account &amp; Privacy</span>
+            </DialogTitle>
+            <button
+              onClick={() => setShowAccountModal(false)}
+              className="p-1 rounded-md text-text-ter hover:text-foreground"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </DialogHeader>
+
+          <DialogContent className="space-y-4">
+            <div className="p-3.5 rounded-xl border border-subtle bg-surface space-y-1 text-xs">
+              <div className="text-[10px] uppercase font-bold text-text-ter">Private Account</div>
+              <div className="font-semibold text-foreground">{currentUserProfile?.email || activeUserId}</div>
+              <div className="text-text-sub">
+                Plan: <strong className="text-foreground">{isPro ? 'StackRecall Pro' : 'Free Tier (3 subjects / 15 cards)'}</strong>
+              </div>
+              <div className="text-[11px] text-text-ter">
+                Your subjects, cards, logs, and stats are isolated strictly to your account ID.
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <Button variant="secondary" size="sm" className="text-xs gap-1.5" onClick={exportAllData}>
+                <Upload className="w-3.5 h-3.5" />
+                <span>Export My Data (JSON)</span>
+              </Button>
+              <Button variant="secondary" size="sm" className="text-xs gap-1.5" onClick={handleCleanSignOut}>
+                <LogOut className="w-3.5 h-3.5" />
+                <span>Sign Out &amp; Clear Device Cache</span>
+              </Button>
+            </div>
+
+            <div className="p-3.5 rounded-xl border border-red-500/30 bg-red-500/10 space-y-2.5">
+              <div className="text-xs font-bold text-red-300 flex items-center gap-1.5">
+                <AlertTriangle className="w-4 h-4 text-red-400" />
+                <span>Danger Zone: Permanently Delete Account</span>
+              </div>
+              <p className="text-[11px] text-red-200/80 leading-relaxed">
+                This permanently deletes your StackRecall profile, subjects, cards, activity logs, stats, and login account. Type <strong>DELETE</strong> to confirm.
+              </p>
+              <Input
+                value={deleteConfirmText}
+                onChange={(e) => setDeleteConfirmText(e.target.value)}
+                placeholder="Type DELETE to confirm"
+                className="text-xs"
+              />
+              <Button
+                variant="destructive"
+                size="sm"
+                className="w-full text-xs font-semibold"
+                disabled={isDeletingAccount || deleteConfirmText.trim().toUpperCase() !== 'DELETE'}
+                onClick={handleDeleteAccount}
+              >
+                {isDeletingAccount ? 'Deleting Account...' : 'Permanently Delete Account & Data'}
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
 
       {/* ═══════════════ TOAST NOTIFICATION ═══════════════ */}
       {toastMessage && (
