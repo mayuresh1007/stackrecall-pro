@@ -14,6 +14,7 @@ import {
   Sparkles,
   Zap,
   Folder,
+  FolderOpen,
   Plus,
   Play,
   Pause,
@@ -30,6 +31,9 @@ import {
   Star,
   Brain,
   Shield,
+  ShieldAlert,
+  ShieldCheck,
+  Smartphone,
   Trash2,
   Edit2,
   Search,
@@ -50,13 +54,16 @@ import {
   CheckCircle2,
   Loader2,
   LogOut,
-  AlertCircle
+  AlertCircle,
+  Lock
 } from "lucide-react";
 import Link from "next/link";
 import { useAuth } from "@clerk/nextjs";
 import { NeuralStackLogo } from "../components/NeuralStackLogo";
 import { AuthControls } from "../components/AuthControls";
 import { AuthGate, ConfigRequiredGate } from "../components/AuthGate";
+import { SubjectIcon, SUBJECT_ICON_OPTIONS, LogEventIcon } from "../components/SubjectIcon";
+import { MobileBottomNav } from "../components/MobileBottomNav";
 import { playChime, playStackSound } from "../lib/audio";
 import {
   apiSyncBootstrap,
@@ -365,8 +372,9 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
   const [licenseInput, setLicenseInput] = useState('');
   const [subjFormName, setSubjFormName] = useState('');
   const [subjFormIcon, setSubjFormIcon] = useState('📁');
-  const [subjFormColor, setSubjFormColor] = useState('#6366F1');
+  const [subjFormColor, setSubjFormColor] = useState('#5B6AF0');
   const [subjFormDesc, setSubjFormDesc] = useState('');
+  const [formError, setFormError] = useState(null);
 
   // ── Multi-User Cloud Sync & Payment State ───────────────────────
   const [isCloudSynced, setIsCloudSynced] = useState(false);
@@ -571,9 +579,22 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
   };
 
   const getRetentionColor = (pct) => {
-    if (pct >= 0.7) return 'var(--emerald)';
-    if (pct >= 0.3) return 'var(--amber)';
-    return 'var(--red)';
+    if (pct >= 0.7) return 'var(--emerald-solid)';
+    if (pct >= 0.3) return 'var(--amber-solid)';
+    return 'var(--danger-solid)';
+  };
+
+  const getRetentionTextColor = (pct) => {
+    if (pct >= 0.7) return 'var(--emerald-text)';
+    if (pct >= 0.3) return 'var(--amber-text)';
+    return 'var(--danger-text)';
+  };
+
+  const handleCardKeyDown = (e, action) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      action();
+    }
   };
 
   // ── Filtered & Due Cards ────────────────────────────────────────
@@ -683,6 +704,7 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
 
   const startPreflight = (prefillSubjectId = null, prefillTarget = '') => {
     setShowDailyGateModal(false);
+    setFormError(null);
     setPfStep(1);
     setPfTarget(prefillTarget || '');
     if (prefillSubjectId && prefillSubjectId !== 'all') {
@@ -699,13 +721,14 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
 
   const handleLaunchSprint = () => {
     if (!pfTarget.trim()) {
-      alert('Please enter your single target concept for this sprint.');
+      setFormError('Please enter your single target concept for this sprint.');
       return;
     }
     if (!pfPhoneLocked) {
-      alert('Dr. Sahar Yousef Protocol: Please confirm your phone is out of sight to protect your fluid intelligence.');
+      setFormError('Please confirm your phone is out of sight to protect working memory.');
       return;
     }
+    setFormError(null);
 
     const secs = pfDuration * 60;
     setSprintDurationSeconds(secs);
@@ -745,6 +768,7 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
     recordLog('SPRINT_FINISH', pfSubjectId, `Completed Sprint (${completedMinutes}m)`, `Target: ${pfTarget}`, '🏆 Done');
 
     // Proceed to Closed-Book Feynman Blurt
+    setFormError(null);
     setBlurtFeynman('');
     setBlurtSelfTest('');
     // Pre-populate anchor if user recorded an anchor scratchpad word during sprint
@@ -755,21 +779,22 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
   // ── Checkpoint 5: Push to Knowledge Stack (Closed-Book Capture) ─
   const handlePushToStack = () => {
     if (!blurtFeynman.trim()) {
-      alert('Please write your Feynman synthesis (explain simply in <350 chars).');
+      setFormError('Write your concise Feynman synthesis before stacking (under 350 characters).');
       return;
     }
     if (blurtFeynman.length > 350) {
-      alert(`Feynman synthesis is capped at 350 characters. Current length: ${blurtFeynman.length}. Please be more concise.`);
+      setFormError(`Feynman synthesis is capped at 350 characters (currently ${blurtFeynman.length}).`);
       return;
     }
     if (!blurtSelfTest.trim()) {
-      alert('A future self-test question is required for tomorrow\'s active recall.');
+      setFormError('Add a future self-test question for your next active recall drill.');
       return;
     }
     if (!blurtAnchor.trim()) {
-      alert('An anchor connection is required to wire this concept to existing knowledge.');
+      setFormError('Add an anchor analogy or link to connect this concept to existing knowledge.');
       return;
     }
+    setFormError(null);
 
     if (!isPro && cards.length >= 15) {
       showToast('⚠️ Free tier is limited to 15 concepts in the permanent stack. Upgrade to Pro for unlimited memory.');
@@ -991,15 +1016,17 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
 
   // ── Subject Management ──────────────────────────────────────────
   const openNewSubjectModal = () => {
+    setFormError(null);
     setEditingSubject(null);
     setSubjFormName('');
-    setSubjFormIcon('📁');
-    setSubjFormColor('#6366F1');
+    setSubjFormIcon('🟨');
+    setSubjFormColor('#5B6AF0');
     setSubjFormDesc('');
     setShowSubjectModal(true);
   };
 
   const openEditSubjectModal = (subj) => {
+    setFormError(null);
     setEditingSubject(subj);
     setSubjFormName(subj.name);
     setSubjFormIcon(subj.icon);
@@ -1010,9 +1037,10 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
 
   const handleSaveSubject = () => {
     if (!subjFormName.trim()) {
-      alert('Subject name is required.');
+      setFormError('Subject name is required.');
       return;
     }
+    setFormError(null);
     if (editingSubject) {
       const updatedSubj = {
         name: subjFormName.trim(),
@@ -1412,143 +1440,143 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
   }
 
   return (
-    <div className="min-h-screen bg-background text-foreground transition-colors duration-200 antialiased font-sans selection:bg-indigo-500/30 selection:text-indigo-300" data-theme={theme}>
-      
-      {/* ═══════════════ APP HEADER ═══════════════ */}
+    <div
+      className="min-h-[100dvh] bg-background text-foreground transition-colors duration-200 antialiased font-sans selection:bg-brand/25 selection:text-brand-text"
+      data-theme={theme}
+    >
+      {/* ═══════════════ APP HEADER (Clean Top Bar, Safe-Area Aware) ═══════════════ */}
       <header
-        className={`sticky top-0 z-40 border-b border-subtle bg-elevated/85 backdrop-blur-md px-3 sm:px-6 py-2.5 sm:py-3 transition-transform duration-300 ${
-          currentView === 'sprint' || currentView === 'diffuse' ? '-translate-y-full opacity-0 pointer-events-none' : 'translate-y-0 opacity-100'
+        className={`sticky top-0 z-40 border-b border-subtle bg-header-glass backdrop-blur-xl pt-safe transition-all duration-300 ${
+          currentView === 'sprint' || currentView === 'diffuse'
+            ? '-translate-y-full opacity-0 pointer-events-none'
+            : 'translate-y-0 opacity-100'
         }`}
       >
-        <div className="max-w-7xl mx-auto flex items-center justify-between gap-2 sm:gap-4">
-          
-          {/* Logo & Branding */}
-          <div
-            className="flex items-center gap-2.5 cursor-pointer select-none group flex-shrink-0"
+        <div className="max-w-6xl mx-auto h-[60px] px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4">
+          {/* Logo & Brand */}
+          <button
+            type="button"
             onClick={() => setCurrentView('command-deck')}
+            className="flex items-center gap-2.5 cursor-pointer select-none group flex-shrink-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-md pr-1"
+            aria-label="StackRecall Pro Command Deck"
           >
             <NeuralStackLogo className="w-7 h-7 sm:w-8 sm:h-8" />
-            <div className="flex flex-col">
+            <div className="flex flex-col leading-none">
               <div className="flex items-center gap-1.5">
-                <span className="font-bold text-base sm:text-lg tracking-tight">StackRecall</span>
-                <Badge variant="pro" className="text-[10px] px-1.5 py-0 font-bold bg-indigo-500/20 text-indigo-400 border-indigo-500/40">PRO</Badge>
+                <span className="font-bold text-[15px] sm:text-base tracking-tight text-foreground">StackRecall</span>
+                <Badge variant="pro" className="text-[9px] px-1.5 py-0 font-bold tracking-wider">PRO</Badge>
               </div>
-              <span className="text-[9px] font-semibold text-text-ter hidden sm:inline -mt-0.5 tracking-wider uppercase">Neuroscience OS</span>
+              <span className="text-[10px] font-medium text-text-ter hidden sm:inline mt-0.5 tracking-wider uppercase">
+                Learning OS
+              </span>
             </div>
-          </div>
+          </button>
 
-          {/* Stats Bar */}
-          <div className="flex items-center gap-1.5 sm:gap-2.5 overflow-x-auto no-scrollbar py-0.5">
-            <div className="flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1 rounded-full bg-surface border border-subtle text-xs flex-shrink-0" title="Daily study streak">
-              <Flame className="w-3.5 h-3.5 text-amber-500 fill-amber-500/20" />
+          {/* Desktop Telemetry Pills */}
+          <div className="hidden lg:flex items-center gap-2">
+            <div
+              className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface border border-subtle text-xs tabular-nums"
+              title="Daily study streak"
+            >
+              <Flame className="w-3.5 h-3.5 text-amber" />
               <span className="font-bold text-foreground">{stats.dailyStreak}</span>
-              <span className="text-text-ter hidden sm:inline">streak</span>
+              <span className="text-text-ter">streak</span>
             </div>
 
-            <div className="flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1 rounded-full bg-surface border border-subtle text-xs flex-shrink-0" title="Total concepts stored in permanent stack">
-              <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
+            <div
+              className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface border border-subtle text-xs tabular-nums"
+              title="Total concepts stored in permanent stack"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-brand-text" />
               <span className="font-bold text-foreground">{cards.length}</span>
-              <span className="text-text-ter hidden sm:inline">stacked</span>
+              <span className="text-text-ter">stacked</span>
             </div>
 
-            <div className="flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1 rounded-full bg-surface border border-subtle text-xs flex-shrink-0 hidden md:flex" title="Total focused sprint minutes">
-              <Clock className="w-3.5 h-3.5 text-emerald-400" />
+            <div
+              className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface border border-subtle text-xs tabular-nums"
+              title="Total focused sprint minutes"
+            >
+              <Clock className="w-3.5 h-3.5 text-success-text" />
               <span className="font-bold text-foreground">{stats.totalSprintMinutes}m</span>
               <span className="text-text-ter">focus</span>
             </div>
           </div>
 
-          {/* Header Action Controls */}
-          <div className="flex items-center gap-1 sm:gap-2 flex-shrink-0">
-            {/* Quick Recall Drill Button */}
+          {/* Right Action Controls (No overflow on 375px phones; secondary items live in bottom nav on mobile) */}
+          <div className="flex items-center gap-1.5 sm:gap-2 flex-shrink-0">
+            {/* Desktop Quick Recall */}
             <Button
               variant="outline"
               size="sm"
               onClick={() => startRecallCheck('all')}
-              className="relative hidden sm:inline-flex border-indigo-500/30 text-indigo-400 hover:bg-indigo-500/10 hover:text-indigo-300 font-semibold text-xs gap-1.5"
+              className="relative hidden md:inline-flex border-brand/30 text-brand-text hover:bg-brand-dim font-semibold text-xs gap-1.5"
               title="Test Active Recall"
             >
-              <Zap className="w-3.5 h-3.5 fill-indigo-400" />
+              <Zap className="w-3.5 h-3.5" />
               <span>Recall</span>
               {dueCards.length > 0 && (
-                <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping absolute -top-0.5 -right-0.5" />
+                <span className="ml-0.5 px-1.5 py-0 rounded-full bg-warning text-white text-[10px] font-bold tabular-nums">
+                  {dueCards.length}
+                </span>
               )}
             </Button>
 
-            {/* Theme Toggle Button */}
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={toggleTheme}
-              id="btn-theme-toggle"
-              className="text-xs px-2 sm:px-3 gap-1.5"
-              title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-            >
-              {theme === 'dark' ? (
-                <>
-                  <Sun className="w-3.5 h-3.5 text-amber-400" />
-                  <span className="hidden md:inline">Light</span>
-                </>
-              ) : (
-                <>
-                  <Moon className="w-3.5 h-3.5 text-indigo-400" />
-                  <span className="hidden md:inline">Dark</span>
-                </>
-              )}
-            </Button>
-
-            {/* Logs Audit Trail */}
+            {/* Desktop Logs */}
             <Button
               variant="secondary"
               size="sm"
               onClick={() => setShowLogModal(true)}
-              className="text-xs px-2 sm:px-3 gap-1.5 hidden xs:inline-flex"
+              className="hidden md:inline-flex text-xs px-3 gap-1.5"
               title="View activity audit trail"
             >
               <FileText className="w-3.5 h-3.5 text-text-sub" />
-              <span className="hidden md:inline">Logs</span>
-              <span className="text-text-ter text-[10px]">({logs.length})</span>
+              <span>Logs</span>
+              <span className="text-text-ter text-[11px] tabular-nums">{logs.length}</span>
             </Button>
 
-            {/* Help & Science Center */}
-            <Link href="/help">
+            {/* Desktop Help */}
+            <Link href="/help" className="hidden md:inline-flex">
               <Button
-                variant="secondary"
-                size="sm"
-                className="text-xs px-2 sm:px-3 gap-1.5 hidden sm:inline-flex"
+                variant="ghost"
+                size="icon"
+                className="text-text-sub hover:text-foreground"
                 title="Neuroscience Guide & Help Center"
+                aria-label="Help Center"
               >
-                <HelpCircle className="w-3.5 h-3.5 text-indigo-400" />
-                <span className="hidden md:inline">Help</span>
+                <HelpCircle className="w-4 h-4" />
               </Button>
             </Link>
 
-            {/* Pro Upgrade / Badge */}
-            {!isPro ? (
-              <Button
-                variant="pro"
-                size="sm"
-                onClick={() => setShowProModal(true)}
-                className="text-xs px-2.5 sm:px-3.5 gap-1.5"
-                title="Unlock StackRecall Pro"
-              >
-                <Crown className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Go Pro</span>
-              </Button>
-            ) : (
-              <Button
-                variant="pro"
-                size="sm"
-                onClick={() => setShowProModal(true)}
-                className="text-xs px-2.5 sm:px-3.5 gap-1.5"
-                title="StackRecall Pro Member"
-              >
-                <Crown className="w-3.5 h-3.5 text-amber-400" />
-                <span className="hidden sm:inline">Pro</span>
-              </Button>
-            )}
+            {/* Theme Toggle (Always accessible) */}
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={toggleTheme}
+              id="btn-theme-toggle"
+              aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+              title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              className="text-text-sub hover:text-foreground"
+            >
+              {theme === 'dark' ? (
+                <Sun className="w-4 h-4 text-warning-text" />
+              ) : (
+                <Moon className="w-4 h-4 text-brand-text" />
+              )}
+            </Button>
 
-            {/* Clerk Multi-User Authentication Controls */}
+            {/* Pro Upgrade / Status */}
+            <Button
+              variant="pro"
+              size="sm"
+              onClick={() => setShowProModal(true)}
+              className="text-xs px-2.5 sm:px-3 gap-1.5 min-h-[40px] sm:min-h-[36px]"
+              aria-label={isPro ? 'StackRecall Pro active' : 'Upgrade to StackRecall Pro'}
+            >
+              <Crown className="w-3.5 h-3.5" />
+              <span>{isPro ? 'Pro' : 'Upgrade'}</span>
+            </Button>
+
+            {/* Auth Controls */}
             <AuthControls
               isCloudSynced={isCloudSynced}
               isSyncing={isSyncing}
@@ -1557,21 +1585,22 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
               onOpenAccount={isCloudMode ? () => { setDeleteConfirmText(''); setShowAccountModal(true); } : null}
             />
 
-            {/* Export JSON Button */}
+            {/* Desktop Export / Import */}
             <Button
               variant="ghost"
               size="icon"
               onClick={exportAllData}
               title="Export Knowledge Stack as JSON"
-              className="w-8 h-8 sm:w-9 sm:h-9 text-text-sub hover:text-foreground"
+              aria-label="Export JSON backup"
+              className="hidden lg:inline-flex text-text-sub hover:text-foreground"
             >
               <Upload className="w-4 h-4" />
             </Button>
 
-            {/* Import JSON Input */}
             <label
-              className="inline-flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-lg hover:bg-hover text-text-sub hover:text-foreground cursor-pointer transition-colors"
+              className="hidden lg:inline-flex items-center justify-center w-9 h-9 rounded-md hover:bg-hover text-text-sub hover:text-foreground cursor-pointer transition-colors"
               title="Import Knowledge Stack JSON"
+              aria-label="Import JSON backup"
             >
               <Download className="w-4 h-4" />
               <input type="file" accept=".json" onChange={handleImportJSON} className="hidden" />
@@ -1581,15 +1610,15 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
       </header>
 
       {/* ═══════════════ MAIN VIEWPORT CONTAINER ═══════════════ */}
-      <main className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-5 sm:py-8">
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-5 sm:py-8 bottom-nav-clearance md:pb-24">
 
         {/* Cloud Sync Error or Local Dev Mode Notice */}
         {isCloudMode && syncError && (
-          <div className="mb-5 p-3.5 rounded-xl border border-red-500/30 bg-red-500/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-red-300 shadow-sm animate-fade-in">
+          <div className="mb-5 p-3.5 rounded-lg border border-destructive/30 bg-destructive-dim flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-destructive-text animate-fade-in">
             <div className="flex items-center gap-2.5">
-              <AlertCircle className="w-4 h-4 text-red-400 flex-shrink-0" />
+              <AlertCircle className="w-4 h-4 flex-shrink-0" />
               <span>
-                <strong className="text-foreground">Sync Notice:</strong> {syncError}
+                <strong className="font-semibold">Sync Notice:</strong> {syncError}
               </span>
             </div>
             <Button variant="secondary" size="xs" onClick={() => runCloudSync()}>
@@ -1599,13 +1628,13 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
         )}
 
         {!isCloudMode && (
-          <div className="mb-5 p-3.5 rounded-xl border border-amber-500/30 bg-amber-500/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-200 shadow-sm animate-fade-in">
-            <div className="flex items-center gap-2.5">
-              <Cloud className="w-4 h-4 text-amber-400 flex-shrink-0" />
-              <span>
-                <strong className="text-foreground">Local Developer Sandbox:</strong> Add Clerk and Supabase keys to <code className="px-1 py-0.5 rounded bg-surface border border-subtle">.env.local</code> to activate private multi-user login and cloud storage.
-              </span>
-            </div>
+          <div className="mb-5 px-3.5 py-2.5 rounded-lg border border-warning/30 bg-warning-dim flex items-center gap-2.5 text-xs text-warning-text animate-fade-in">
+            <Cloud className="w-4 h-4 flex-shrink-0" />
+            <span className="leading-snug">
+              <strong className="font-semibold">Local Sandbox:</strong> Add Clerk &amp; Supabase keys in{' '}
+              <code className="px-1.5 py-0.5 rounded bg-elevated/70 border border-warning/25 font-mono text-[11px]">.env.local</code>{' '}
+              to enable private cloud sync.
+            </span>
           </div>
         )}
 
@@ -1613,37 +1642,67 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
         {currentView === 'command-deck' && (
           <div className="space-y-6">
 
-            {/* Subject Folders Tab Bar */}
-            <div className="rounded-2xl border border-subtle bg-elevated/70 p-3 sm:p-4 shadow-sm">
+            {/* Mobile Telemetry Bento Strip (visible < lg where header stats collapse) */}
+            <div className="lg:hidden grid grid-cols-3 gap-2.5">
+              <div className="rounded-lg border border-subtle bg-elevated px-3 py-2.5 shadow-card">
+                <div className="flex items-center gap-1.5 text-[11px] font-medium text-text-ter">
+                  <Flame className="w-3.5 h-3.5 text-amber" />
+                  <span>Streak</span>
+                </div>
+                <div className="text-lg font-bold text-foreground tabular-nums mt-0.5">{stats.dailyStreak}d</div>
+              </div>
+              <div className="rounded-lg border border-subtle bg-elevated px-3 py-2.5 shadow-card">
+                <div className="flex items-center gap-1.5 text-[11px] font-medium text-text-ter">
+                  <Sparkles className="w-3.5 h-3.5 text-brand-text" />
+                  <span>Stacked</span>
+                </div>
+                <div className="text-lg font-bold text-foreground tabular-nums mt-0.5">{cards.length}</div>
+              </div>
+              <div className="rounded-lg border border-subtle bg-elevated px-3 py-2.5 shadow-card">
+                <div className="flex items-center gap-1.5 text-[11px] font-medium text-text-ter">
+                  <Clock className="w-3.5 h-3.5 text-success-text" />
+                  <span>Focus</span>
+                </div>
+                <div className="text-lg font-bold text-foreground tabular-nums mt-0.5">{stats.totalSprintMinutes}m</div>
+              </div>
+            </div>
+
+            {/* Subject Workspaces Tab Bar */}
+            <section aria-label="Subject workspaces" className="rounded-lg border border-subtle bg-elevated p-3.5 sm:p-4 shadow-card">
               <div className="flex items-center justify-between gap-3 mb-3">
-                <div className="flex items-center gap-2 font-semibold text-xs sm:text-sm text-text-sub uppercase tracking-wider">
-                  <Folder className="w-4 h-4 text-indigo-400" />
-                  <span>Subject Workspaces</span>
+                <div className="flex items-center gap-2 font-semibold text-xs text-text-ter uppercase tracking-wider">
+                  <FolderOpen className="w-4 h-4 text-brand-text" />
+                  <span>Workspaces</span>
                 </div>
                 <Button
                   variant="outline"
-                  size="xs"
+                  size="sm"
                   onClick={openNewSubjectModal}
-                  className="gap-1 border-dashed text-text-sub hover:text-foreground hover:border-indigo-500"
+                  className="gap-1.5 border-dashed text-text-sub hover:text-foreground hover:border-brand/60 text-xs min-h-[36px] h-9 px-3"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>New Folder</span>
                 </Button>
               </div>
 
-              {/* Horizontal Scrollable Tabs */}
-              <div className="flex items-center gap-2 overflow-x-auto pb-1.5 scrollbar-none">
+              <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none snap-x">
                 <button
-                  className={`flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-medium transition-all duration-200 flex-shrink-0 border ${
+                  type="button"
+                  aria-pressed={selectedSubjectId === 'all'}
+                  className={`snap-start flex items-center gap-2 px-3.5 min-h-[40px] rounded-md text-xs sm:text-sm font-medium transition-all flex-shrink-0 border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                     selectedSubjectId === 'all'
-                      ? 'bg-indigo-600 text-white border-indigo-500 shadow-md shadow-indigo-500/20'
-                      : 'bg-surface hover:bg-hover text-text-sub border-subtle'
+                      ? 'bg-brand text-white border-brand shadow-sm'
+                      : 'bg-surface hover:bg-hover text-text-sub hover:text-foreground border-subtle'
                   }`}
                   onClick={() => setSelectedSubjectId('all')}
                 >
-                  <span>📁</span>
+                  <Layers className="w-3.5 h-3.5" />
                   <span>All Subjects</span>
-                  <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-semibold ${selectedSubjectId === 'all' ? 'bg-white/20' : 'bg-hover text-text-ter'}`}>
+                  <span
+                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums leading-none ${
+                      selectedSubjectId === 'all' ? 'bg-white/20 text-white' : 'bg-hover text-text-ter'
+                    }`}
+                  >
                     {cards.length}
                   </span>
                 </button>
@@ -1653,91 +1712,103 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
                   const isActive = selectedSubjectId === subj.id;
                   return (
                     <button
+                      type="button"
                       key={subj.id}
-                      className={`flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-medium transition-all duration-200 flex-shrink-0 border ${
+                      aria-pressed={isActive}
+                      className={`snap-start flex items-center gap-2 px-3.5 min-h-[40px] rounded-md text-xs sm:text-sm font-medium transition-all flex-shrink-0 border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                         isActive
-                          ? 'border-current shadow-md'
-                          : 'bg-surface hover:bg-hover text-text-sub border-subtle'
+                          ? 'bg-elevated text-foreground shadow-sm'
+                          : 'bg-surface hover:bg-hover text-text-sub hover:text-foreground border-subtle'
                       }`}
-                      style={{
-                        backgroundColor: isActive ? `${subj.color}22` : undefined,
-                        borderColor: isActive ? subj.color : undefined,
-                        color: isActive ? subj.color : undefined,
-                      }}
+                      style={isActive ? { borderColor: subj.color, boxShadow: `0 0 0 1px ${subj.color}40` } : undefined}
                       onClick={() => setSelectedSubjectId(subj.id)}
                     >
-                      <span>{subj.icon}</span>
-                      <span>{subj.name}</span>
                       <span
-                        className="px-1.5 py-0.2 rounded-full text-[10px] font-semibold"
-                        style={{
-                          backgroundColor: isActive ? `${subj.color}33` : 'var(--bg-hover)',
-                          color: isActive ? subj.color : 'var(--text-tertiary)',
-                        }}
-                      >
+                        className="w-2 h-2 rounded-full flex-shrink-0"
+                        style={{ backgroundColor: subj.color }}
+                        aria-hidden="true"
+                      />
+                      <SubjectIcon icon={subj.icon} className="w-3.5 h-3.5 text-text-sub" />
+                      <span>{subj.name}</span>
+                      <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums leading-none bg-hover text-text-ter">
                         {count}
                       </span>
                     </button>
                   );
                 })}
               </div>
-            </div>
+            </section>
 
             {/* Subject Hero Card */}
             {selectedSubjectId !== 'all' && activeSubject && (
-              <div className="rounded-2xl border border-subtle bg-elevated p-4 sm:p-6 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-5">
+              <div
+                className="rounded-lg border border-subtle bg-elevated p-4 sm:p-6 shadow-card flex flex-col md:flex-row md:items-center justify-between gap-5 relative overflow-hidden"
+              >
+                <span
+                  aria-hidden="true"
+                  className="absolute inset-x-0 top-0 h-[3px]"
+                  style={{ backgroundColor: activeSubject.color }}
+                />
                 <div className="flex items-start gap-4">
                   <div
-                    className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl flex items-center justify-center text-2xl sm:text-3xl flex-shrink-0 shadow-inner"
-                    style={{ backgroundColor: `${activeSubject.color}15`, border: `1px solid ${activeSubject.color}30` }}
+                    className="w-12 h-12 sm:w-14 sm:h-14 rounded-lg flex items-center justify-center flex-shrink-0 border border-subtle bg-surface"
+                    style={{ color: activeSubject.color }}
                   >
-                    {activeSubject.icon}
+                    <SubjectIcon icon={activeSubject.icon} className="w-6 h-6" />
                   </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <h2 className="text-lg sm:text-xl font-bold tracking-tight text-foreground">{activeSubject.name}</h2>
-                      <button
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <h2 className="text-lg sm:text-xl font-bold tracking-tight text-foreground truncate">
+                        {activeSubject.name}
+                      </h2>
+                      <Button
+                        variant="ghost"
+                        size="icon"
                         onClick={() => openEditSubjectModal(activeSubject)}
-                        className="p-1 rounded-md text-text-ter hover:text-foreground hover:bg-hover transition-colors"
+                        aria-label={`Edit ${activeSubject.name}`}
                         title="Edit Subject"
+                        className="text-text-ter hover:text-foreground flex-shrink-0"
                       >
-                        <Edit2 className="w-3.5 h-3.5" />
-                      </button>
+                        <Edit2 className="w-4 h-4" />
+                      </Button>
                     </div>
-                    <p className="text-xs sm:text-sm text-text-sub mt-1 max-w-xl line-clamp-2">{activeSubject.desc || 'Subject study stack.'}</p>
+                    <p className="text-xs sm:text-sm text-text-sub mt-0.5 max-w-xl line-clamp-2">
+                      {activeSubject.desc || 'Subject study stack.'}
+                    </p>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-3 sm:gap-6 border-t md:border-t-0 md:border-l border-subtle pt-3 md:pt-0 md:pl-6">
-                  <div className="text-center">
-                    <div className="text-base sm:text-xl font-bold text-foreground">{activeSubjCards.length}</div>
-                    <div className="text-[11px] text-text-ter font-medium uppercase tracking-wide">Concepts</div>
-                  </div>
-                  <div className="text-center">
-                    <div
-                      className="text-base sm:text-xl font-bold"
-                      style={{ color: activeSubjDue > 0 ? 'var(--amber)' : 'var(--text-primary)' }}
-                    >
-                      {activeSubjDue}
+                <div className="flex flex-wrap items-center gap-4 sm:gap-6 border-t md:border-t-0 md:border-l border-subtle pt-4 md:pt-0 md:pl-6">
+                  <div className="flex items-center gap-5 sm:gap-6">
+                    <div>
+                      <div className="text-lg sm:text-xl font-bold text-foreground tabular-nums">{activeSubjCards.length}</div>
+                      <div className="text-[11px] text-text-ter font-medium uppercase tracking-wide">Concepts</div>
                     </div>
-                    <div className="text-[11px] text-text-ter font-medium uppercase tracking-wide">Due</div>
-                  </div>
-                  <div className="text-center">
-                    <div
-                      className="text-base sm:text-xl font-bold"
-                      style={{ color: getRetentionColor(avgRetention / 100) }}
-                    >
-                      {avgRetention}%
+                    <div>
+                      <div
+                        className="text-lg sm:text-xl font-bold tabular-nums"
+                        style={{ color: activeSubjDue > 0 ? 'var(--amber-text)' : 'var(--text-primary)' }}
+                      >
+                        {activeSubjDue}
+                      </div>
+                      <div className="text-[11px] text-text-ter font-medium uppercase tracking-wide">Due</div>
                     </div>
-                    <div className="text-[11px] text-text-ter font-medium uppercase tracking-wide">Retention</div>
+                    <div>
+                      <div
+                        className="text-lg sm:text-xl font-bold tabular-nums"
+                        style={{ color: getRetentionTextColor(avgRetention / 100) }}
+                      >
+                        {avgRetention}%
+                      </div>
+                      <div className="text-[11px] text-text-ter font-medium uppercase tracking-wide">Retention</div>
+                    </div>
                   </div>
 
-                  <div className="flex flex-col sm:flex-row items-center gap-2 ml-auto md:ml-2">
+                  <div className="flex items-center gap-2 ml-auto">
                     <Button
                       size="sm"
                       onClick={() => initiateSprintFlow(activeSubject.id)}
-                      className="gap-1.5 font-semibold text-xs w-full sm:w-auto"
-                      style={{ backgroundColor: activeSubject.color }}
+                      className="gap-1.5 font-semibold text-xs"
                     >
                       <Play className="w-3.5 h-3.5 fill-current" />
                       <span>Sprint</span>
@@ -1746,9 +1817,9 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
                       variant="outline"
                       size="sm"
                       onClick={() => startRecallCheck(activeSubject.id)}
-                      className="gap-1.5 text-xs w-full sm:w-auto"
+                      className="gap-1.5 text-xs"
                     >
-                      <Zap className="w-3.5 h-3.5 text-amber-400" />
+                      <Zap className="w-3.5 h-3.5 text-warning-text" />
                       <span>Review</span>
                     </Button>
                   </div>
@@ -1758,114 +1829,137 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
 
             {/* Checkpoint 7: Daily Recall Gate Banner */}
             {cards.length > 0 && selectedSubjectId === 'all' && (
-              <div
+              <button
+                type="button"
                 onClick={() => startRecallCheck('all')}
-                className={`w-full rounded-2xl border p-4 sm:p-5 transition-all duration-300 shadow-lg group text-left cursor-pointer flex items-center justify-between gap-3 ${
+                className={`w-full rounded-lg border p-4 sm:p-5 transition-all duration-200 shadow-card group text-left flex items-center justify-between gap-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                   dueCards.length > 0
-                    ? 'border-amber-500/40 bg-gradient-to-r from-amber-500/15 via-orange-500/10 to-transparent hover:border-amber-500/70 shadow-amber-500/5'
-                    : 'border-indigo-500/30 bg-gradient-to-r from-indigo-500/15 via-purple-500/10 to-transparent hover:border-indigo-500/60 shadow-indigo-500/5'
+                    ? 'border-warning/35 bg-warning-dim/60 hover:border-warning/60'
+                    : 'border-brand/25 bg-brand-dim/55 hover:border-brand/50'
                 }`}
               >
-                <div className="flex items-center gap-3 sm:gap-4">
-                  <div className={`w-10 h-10 sm:w-11 sm:h-11 rounded-xl flex items-center justify-center flex-shrink-0 group-hover:scale-105 transition-transform ${
-                    dueCards.length > 0 ? 'bg-amber-500/20 border border-amber-500/30' : 'bg-indigo-500/20 border border-indigo-500/30'
-                  }`}>
-                    <Zap className={`w-5 h-5 ${dueCards.length > 0 ? 'text-amber-400 fill-amber-400 animate-pulse' : 'text-indigo-400 fill-indigo-400'}`} />
+                <div className="flex items-center gap-3.5 sm:gap-4 min-w-0">
+                  <div
+                    className={`w-11 h-11 rounded-md flex items-center justify-center flex-shrink-0 border ${
+                      dueCards.length > 0
+                        ? 'bg-warning-dim border-warning/35 text-warning-text'
+                        : 'bg-brand-dim border-brand/25 text-brand-text'
+                    }`}
+                  >
+                    <Zap className="w-5 h-5" />
                   </div>
-                  <div>
-                    <h3 className="text-sm sm:text-base font-bold text-foreground flex items-center gap-2">
-                      <span>{dueCards.length > 0 ? `The Daily Active-Recall Gate: ${dueCards.length} Decaying Memories` : 'The Daily Active-Recall Gate'}</span>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-sm sm:text-base font-bold text-foreground">
+                        {dueCards.length > 0
+                          ? `Daily Recall Gate · ${dueCards.length} Due`
+                          : 'Daily Recall Gate'}
+                      </h3>
                       {dueCards.length > 0 ? (
-                        <Badge variant="destructive" className="text-[10px] py-0 px-1.5 animate-pulse">Action Required</Badge>
+                        <Badge variant="warning" className="text-[10px]">Action Recommended</Badge>
                       ) : (
-                        <Badge variant="success" className="text-[10px] py-0 px-1.5">100% Consolidated</Badge>
+                        <Badge variant="success" className="text-[10px]">Consolidated</Badge>
                       )}
-                    </h3>
-                    <p className="text-xs sm:text-sm text-text-sub mt-0.5">
+                    </div>
+                    <p className="text-xs sm:text-sm text-text-sub mt-0.5 leading-snug line-clamp-2">
                       {dueCards.length > 0
-                        ? 'Retrieval practice protocol: Retrieve overdue concepts before starting new sprints to prevent retroactive memory interference.'
-                        : 'All concepts are currently fortified. Run a practice drill anytime to reinforce neural pathways.'}
+                        ? 'Test decaying concepts before starting a new sprint to prevent retroactive interference.'
+                        : 'All concepts are above threshold. Run a quick active-recall drill anytime.'}
                     </p>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 flex-shrink-0 text-indigo-400 group-hover:translate-x-1 transition-transform">
-                  <span className="text-xs font-semibold hidden sm:inline">{dueCards.length > 0 ? 'Clear Gate' : 'Start Drill'}</span>
+                <div
+                  className={`flex items-center gap-1.5 flex-shrink-0 font-semibold text-xs transition-transform group-hover:translate-x-0.5 ${
+                    dueCards.length > 0 ? 'text-warning-text' : 'text-brand-text'
+                  }`}
+                >
+                  <span className="hidden sm:inline">{dueCards.length > 0 ? 'Review Now' : 'Practice'}</span>
                   <ArrowRight className="w-4 h-4" />
                 </div>
-              </div>
+              </button>
             )}
 
-            {/* ── CHECKPOINT 1: PRE-STUDY 80/20 PARETO HIGH-YIELD SHELF ── */}
+            {/* ── CHECKPOINT 1: 80/20 PARETO HIGH-YIELD SHELF ── */}
             {pinnedCards.length > 0 && selectedSubjectId === 'all' && (
-              <div className="rounded-2xl border border-amber-500/30 bg-gradient-to-b from-amber-500/10 via-surface/40 to-surface/20 p-4 sm:p-5 shadow-sm space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Star className="w-4 h-4 text-amber-400 fill-amber-400" />
-                    <h3 className="text-sm sm:text-base font-bold text-foreground">
-                      Core 20% High-Yield Priorities (Prashant Kirad Protocol)
+              <section aria-label="Core 20 percent high-yield priorities" className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Star className="w-4 h-4 text-warning-text fill-current flex-shrink-0" />
+                    <h3 className="text-sm sm:text-base font-bold text-foreground truncate">
+                      Core 20% Priorities
                     </h3>
-                    <Badge variant="outline" className="border-amber-500/40 text-amber-400 text-[10px] py-0">
-                      {pinnedCards.length} / 3 Max Pinned
+                    <Badge variant="warning" className="tabular-nums flex-shrink-0">
+                      {pinnedCards.length}/3
                     </Badge>
                   </div>
                   <span className="text-xs text-text-ter hidden md:inline">
-                    Focus on the 20% of concepts that drive 80% of retention & outcomes
+                    Highest-leverage concepts driving 80% of outcomes
                   </span>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {/* Snap-scroll horizontal carousel on mobile, 3-col grid on tablet/desktop */}
+                <div className="flex overflow-x-auto snap-x snap-mandatory gap-3 pb-1 scrollbar-none -mx-4 px-4 md:mx-0 md:px-0 md:grid md:grid-cols-3 md:overflow-visible">
                   {pinnedCards.map(card => {
-                    const cardSubj = subjects.find(s => s.id === card.subjectId);
                     const retention = calculateRetention(card);
                     const retentionPct = Math.round(retention * 100);
 
                     return (
                       <div
                         key={card.id}
+                        role="button"
+                        tabIndex={0}
                         onClick={(e) => openActiveRecallCard(card, e)}
-                        className="rounded-xl border border-amber-500/40 bg-surface/90 hover:bg-hover p-3.5 flex flex-col justify-between transition-all hover:shadow-md cursor-pointer group"
+                        onKeyDown={(e) => handleCardKeyDown(e, () => openActiveRecallCard(card))}
+                        className="snap-start min-w-[270px] w-[82vw] max-w-[340px] md:min-w-0 md:w-auto md:max-w-none flex-shrink-0 rounded-lg border border-warning/35 bg-elevated hover:border-warning/60 p-4 flex flex-col justify-between transition-all shadow-card cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
                         <div className="space-y-1.5">
-                          <div className="flex items-center justify-between">
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-amber-400">
-                              Core 20% Priority
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-warning-text">
+                              Core Priority
                             </span>
                             <button
+                              type="button"
                               onClick={(e) => togglePin(card.id, e)}
-                              className="text-amber-400 hover:text-amber-300 p-0.5"
-                              title="Unpin 80/20 Priority"
+                              aria-label={`Unpin ${card.concept}`}
+                              title="Unpin priority"
+                              className="w-9 h-9 -mr-2 -mt-2 rounded-md flex items-center justify-center text-warning-text hover:bg-warning-dim transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             >
-                              <Star className="w-3.5 h-3.5 fill-amber-400" />
+                              <Star className="w-4 h-4 fill-current" />
                             </button>
                           </div>
-                          <h4 className="font-bold text-xs sm:text-sm text-foreground group-hover:text-amber-300 line-clamp-1">
+                          <h4 className="font-bold text-sm text-foreground group-hover:text-brand-text line-clamp-1">
                             {card.concept}
                           </h4>
-                          <p className="text-[11px] text-text-sub line-clamp-2">
+                          <p className="text-xs text-text-sub line-clamp-2 leading-relaxed">
                             {card.selfTest}
                           </p>
                         </div>
 
-                        <div className="pt-2.5 mt-2 border-t border-subtle/50 space-y-2">
-                          <div className="flex items-center justify-between text-[10px]">
+                        <div className="pt-3 mt-3 border-t border-subtle space-y-2.5">
+                          <div className="flex items-center justify-between text-[11px]">
                             <span className="text-text-ter">{STAGE_LABELS[card.stage]}</span>
-                            <span className="font-mono font-bold" style={{ color: getRetentionColor(retention) }}>
+                            <span className="font-mono font-bold tabular-nums" style={{ color: getRetentionTextColor(retention) }}>
                               {retentionPct}%
                             </span>
                           </div>
-                          <div className="flex items-center justify-between gap-2 pt-1">
+                          <Progress
+                            value={retentionPct}
+                            className="h-1.5"
+                            indicatorColor={getRetentionColor(retention)}
+                          />
+                          <div className="flex items-center gap-2 pt-0.5">
                             <Button
                               size="xs"
-                              variant="ghost"
+                              variant="secondary"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 openActiveRecallCard(card, e);
                               }}
-                              className="text-[10px] h-6 px-2 text-indigo-400 hover:text-indigo-300"
+                              className="flex-1 text-xs gap-1"
                             >
-                              <Zap className="w-3 h-3 mr-1" />
-                              <span>Test Recall</span>
+                              <Zap className="w-3 h-3" />
+                              <span>Recall</span>
                             </Button>
                             <Button
                               size="xs"
@@ -1873,9 +1967,9 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
                                 e.stopPropagation();
                                 initiateSprintFlow(card.subjectId);
                               }}
-                              className="text-[10px] h-6 px-2.5 bg-amber-500 hover:bg-amber-400 text-black font-bold"
+                              className="flex-1 text-xs gap-1"
                             >
-                              <Play className="w-2.5 h-2.5 mr-1 fill-black" />
+                              <Play className="w-3 h-3 fill-current" />
                               <span>Sprint</span>
                             </Button>
                           </div>
@@ -1884,30 +1978,30 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
                     );
                   })}
                 </div>
-              </div>
+              </section>
             )}
 
             {/* Section Header: Living Knowledge Stack */}
-            <div className="flex items-center justify-between pt-2">
+            <div className="flex flex-wrap items-end justify-between gap-2 pt-1">
               <div>
                 <h3 className="text-base sm:text-lg font-bold tracking-tight text-foreground flex items-center gap-2">
-                  <span>Living Spaced-Decay Knowledge Stack</span>
-                  <span className="text-xs px-2 py-0.5 rounded-full bg-surface text-text-ter font-medium border border-subtle">
-                    {filteredCards.length} {filteredCards.length === 1 ? 'Concept' : 'Concepts'}
-                  </span>
+                  <span>Knowledge Stack</span>
+                  <Badge variant="secondary" className="tabular-nums">
+                    {filteredCards.length}
+                  </Badge>
                 </h3>
-                <p className="text-xs sm:text-sm text-text-sub">
-                  Zero static checkboxes. Spaced-decay engine (1 → 3 → 7 → 21 day intervals) enforces time-based memory consolidation.
+                <p className="text-xs sm:text-sm text-text-sub mt-0.5">
+                  1 → 3 → 7 → 21 day spaced-decay engine. Tap any card to test retrieval closed-book.
                 </p>
               </div>
             </div>
 
-            {/* Knowledge Stack Grid (Cards Click Launches Active Recall Test, NOT Passive Answer Dump) */}
+            {/* Knowledge Stack Grid */}
             {filteredCards.length > 0 ? (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-4.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-4">
                 {filteredCards.map(card => {
                   const cardSubj = subjects.find(s => s.id === card.subjectId);
-                  const accentColor = cardSubj?.color || 'var(--indigo)';
+                  const accentColor = cardSubj?.color || '#5B6AF0';
                   const retention = calculateRetention(card);
                   const retentionPct = Math.round(retention * 100);
                   const isDue = card.nextReviewAt <= now;
@@ -1915,74 +2009,82 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
                   return (
                     <Card
                       key={card.id}
+                      role="button"
+                      tabIndex={0}
                       onClick={(e) => openActiveRecallCard(card, e)}
-                      className={`cursor-pointer hover:-translate-y-1 hover:shadow-xl transition-all duration-200 group flex flex-col justify-between ${
-                        isDue ? 'border-amber-500/50 bg-amber-500/5' : 'hover:border-indigo-500/40'
+                      onKeyDown={(e) => handleCardKeyDown(e, () => openActiveRecallCard(card))}
+                      className={`cursor-pointer hover:-translate-y-0.5 hover:shadow-elevated transition-all duration-150 group flex flex-col justify-between border-l-[3px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                        isDue ? 'border-warning/50 hover:border-warning' : 'hover:border-focus'
                       }`}
+                      style={{ borderLeftColor: isDue ? 'var(--amber-solid)' : accentColor }}
                     >
                       <CardHeader className="pb-3">
                         <div className="flex items-start justify-between gap-2">
-                          <h4 className="font-bold text-sm sm:text-base leading-snug text-foreground group-hover:text-indigo-400 transition-colors line-clamp-2">
+                          <h4 className="font-bold text-sm sm:text-[15px] leading-snug text-foreground group-hover:text-brand-text transition-colors line-clamp-2 pt-0.5">
                             {card.concept}
                           </h4>
                           <button
+                            type="button"
                             onClick={(e) => togglePin(card.id, e)}
-                            className="p-1 text-text-ter hover:text-amber-400 transition-colors flex-shrink-0"
+                            aria-label={card.isPinned ? `Unpin ${card.concept}` : `Pin ${card.concept} to priorities`}
                             title={card.isPinned ? 'Core 80/20 Priority' : 'Pin to 80/20 Priorities (max 3)'}
+                            className={`w-10 h-10 -mr-2 -mt-2 rounded-md flex items-center justify-center flex-shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                              card.isPinned
+                                ? 'text-warning-text hover:bg-warning-dim'
+                                : 'text-text-mut hover:text-warning-text hover:bg-hover'
+                            }`}
                           >
-                            <Star className={`w-4 h-4 ${card.isPinned ? 'text-amber-400 fill-amber-400' : ''}`} />
+                            <Star className={`w-4 h-4 ${card.isPinned ? 'fill-current' : ''}`} />
                           </button>
                         </div>
 
-                        {/* Self-Test Question is featured prominently on the card preview, answers are kept closed-book! */}
-                        <div className="mt-2 p-2.5 rounded-lg bg-surface/70 border border-subtle text-xs text-text-sub">
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-text-ter block mb-0.5">
-                            Self-Test Retrieval Prompt:
+                        <div className="mt-2.5 p-3 rounded-md bg-surface border border-subtle">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-text-ter block mb-1">
+                            Retrieval Prompt
                           </span>
-                          <p className="line-clamp-2 font-medium text-foreground">
+                          <p className="text-xs sm:text-[13px] line-clamp-2 font-medium text-foreground leading-relaxed">
                             {card.selfTest}
                           </p>
                         </div>
                       </CardHeader>
 
-                      <CardContent className="pt-0">
-                        {/* Live Memory Retention Bar (Kukushkin Spaced-Decay) */}
-                        <div className="space-y-1.5 pt-2 border-t border-subtle">
+                      <CardContent className="pt-0 pb-3">
+                        <div className="space-y-1.5">
                           <div className="flex items-center justify-between text-[11px]">
-                            <span className="text-text-ter font-medium flex items-center gap-1">
-                              <span>Memory Retention</span>
-                              {isDue && <span className="text-amber-400 font-bold">• Due</span>}
+                            <span className="text-text-ter font-medium flex items-center gap-1.5">
+                              <span>Retention</span>
+                              {isDue && (
+                                <Badge variant="warning" className="text-[9px] px-1.5 py-0">Due</Badge>
+                              )}
                             </span>
-                            <span className="font-bold font-mono" style={{ color: getRetentionColor(retention) }}>
+                            <span
+                              className="font-bold font-mono tabular-nums"
+                              style={{ color: getRetentionTextColor(retention) }}
+                            >
                               {retentionPct}%
                             </span>
                           </div>
                           <Progress
                             value={retentionPct}
                             className="h-1.5"
-                            indicatorClassName="transition-all"
-                            style={{
-                              '--progress-background': getRetentionColor(retention)
-                            }}
+                            indicatorColor={getRetentionColor(retention)}
                           />
                         </div>
                       </CardContent>
 
-                      <CardFooter className="pt-2 flex items-center justify-between text-xs border-t border-subtle/50">
-                        <span
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold"
-                          style={{
-                            backgroundColor: `${accentColor}18`,
-                            color: accentColor,
-                            border: `1px solid ${accentColor}30`
-                          }}
-                        >
-                          <span>{cardSubj?.icon || '📁'}</span>
-                          <span>{card.subjectName || cardSubj?.name}</span>
+                      <CardFooter className="py-2.5 flex items-center justify-between gap-2 text-xs border-t border-subtle">
+                        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-surface border border-subtle text-foreground truncate max-w-[55%]">
+                          <span
+                            className="w-1.5 h-1.5 rounded-full flex-shrink-0"
+                            style={{ backgroundColor: accentColor }}
+                            aria-hidden="true"
+                          />
+                          <SubjectIcon icon={cardSubj?.icon} className="w-3 h-3 text-text-sub flex-shrink-0" />
+                          <span className="truncate">{card.subjectName || cardSubj?.name}</span>
                         </span>
 
-                        <span className="text-text-ter text-[11px] font-medium">
-                          {STAGE_LABELS[card.stage]}
+                        <span className="text-text-ter text-[11px] font-medium flex-shrink-0 tabular-nums">
+                          Stage {card.stage + 1}/4
                         </span>
                       </CardFooter>
                     </Card>
@@ -1990,32 +2092,34 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
                 })}
               </div>
             ) : (
-              <div className="rounded-2xl border border-dashed border-subtle p-8 sm:p-12 text-center space-y-3">
-                <div className="w-12 h-12 rounded-full bg-surface border border-subtle mx-auto flex items-center justify-center text-indigo-400 text-xl font-bold">
-                  ◇
+              <div className="rounded-xl border border-dashed border-subtle bg-elevated/50 bg-subtle-grid p-8 sm:p-14 text-center space-y-3">
+                <div className="w-12 h-12 rounded-xl bg-brand-dim border border-brand/25 mx-auto flex items-center justify-center text-brand-text">
+                  <Layers className="w-6 h-6" />
                 </div>
                 <h4 className="text-base sm:text-lg font-bold text-foreground">No concepts in this workspace yet</h4>
-                <p className="text-xs sm:text-sm text-text-sub max-w-sm mx-auto">
-                  Run your first focus sprint to synthesize a concept into the living Knowledge Stack.
+                <p className="text-xs sm:text-sm text-text-sub max-w-sm mx-auto leading-relaxed">
+                  Complete your first focus sprint to synthesize a concept into the living Knowledge Stack.
                 </p>
-                <Button
-                  onClick={() => initiateSprintFlow(selectedSubjectId !== 'all' ? selectedSubjectId : null)}
-                  className="gap-2 font-semibold text-xs mt-2"
-                >
-                  <Play className="w-3.5 h-3.5 fill-current" />
-                  <span>Start Focus Sprint</span>
-                </Button>
+                <div className="pt-1">
+                  <Button
+                    onClick={() => initiateSprintFlow(selectedSubjectId !== 'all' ? selectedSubjectId : null)}
+                    className="gap-2 font-semibold"
+                  >
+                    <Play className="w-4 h-4 fill-current" />
+                    <span>Start Focus Sprint</span>
+                  </Button>
+                </div>
               </div>
             )}
 
-            {/* Floating Action Button (FAB) for Focus Sprint */}
-            <div className="fixed bottom-5 right-5 sm:bottom-8 sm:right-8 z-30">
+            {/* Desktop Primary Sprint FAB (mobile uses centered button in MobileBottomNav) */}
+            <div className="hidden md:block fixed bottom-7 right-7 z-30">
               <Button
                 size="lg"
                 onClick={() => initiateSprintFlow()}
-                className="rounded-full shadow-2xl shadow-indigo-600/40 gap-2.5 font-bold text-sm sm:text-base px-5 sm:px-6 h-12 sm:h-14 hover:scale-105 transition-transform"
+                className="rounded-full shadow-elevated gap-2.5 font-bold px-6 hover:scale-[1.03] transition-transform"
               >
-                <Play className="w-4 h-4 sm:w-5 sm:h-5 fill-current" />
+                <Play className="w-4 h-4 fill-current" />
                 <span>Start Focus Sprint</span>
               </Button>
             </div>
@@ -2024,39 +2128,68 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
 
         {/* ── VIEW 2: PRE-FLIGHT DISTRACTION & REGRET AIRLOCK ── */}
         {currentView === 'preflight' && (
-          <div className="max-w-lg mx-auto py-4 sm:py-8">
-            <Card className="border border-subtle shadow-2xl rounded-2xl overflow-hidden">
-              <CardHeader className="border-b border-subtle bg-surface/50 pb-4">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Shield className="w-4 h-4 text-indigo-400" />
-                    <span className="font-bold text-xs sm:text-sm text-foreground">Pre-Flight Distraction & Regret Airlock</span>
+          <div className="max-w-lg mx-auto py-2 sm:py-6">
+            <Card className="border border-subtle shadow-modal rounded-xl overflow-hidden">
+              <CardHeader className="border-b border-subtle bg-surface/60 pb-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Shield className="w-4 h-4 text-brand-text flex-shrink-0" />
+                    <span className="font-bold text-xs sm:text-sm text-foreground truncate">Pre-Flight Airlock</span>
                   </div>
-                  <Badge variant="outline" className="text-xs font-semibold">
-                    Step {pfStep} of 3
-                  </Badge>
+                  <div className="flex items-center gap-2 flex-shrink-0">
+                    <Badge variant="outline" className="text-[11px] tabular-nums">
+                      {pfStep} / 3
+                    </Badge>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => { setFormError(null); setCurrentView('command-deck'); }}
+                      aria-label="Cancel sprint setup"
+                      className="text-text-ter hover:text-foreground"
+                    >
+                      <X className="w-4 h-4" />
+                    </Button>
+                  </div>
+                </div>
+                {/* Segmented step progress bar */}
+                <div className="grid grid-cols-3 gap-1.5 pt-3" aria-hidden="true">
+                  {[1, 2, 3].map(step => (
+                    <span
+                      key={step}
+                      className={`h-1 rounded-full transition-colors ${step <= pfStep ? 'bg-brand' : 'bg-hover'}`}
+                    />
+                  ))}
                 </div>
               </CardHeader>
 
-              <CardContent className="p-5 sm:p-7 space-y-5">
+              <CardContent className="p-5 sm:p-6 space-y-5">
+                {formError && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive-dim px-3 py-2.5 text-xs text-destructive-text"
+                  >
+                    <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                    <span>{formError}</span>
+                  </div>
+                )}
+
                 {/* Step 1: Single Target Concept & 80/20 Selector */}
                 {pfStep === 1 && (
                   <div className="space-y-4 animate-fade-in">
                     <div>
                       <h2 className="text-lg sm:text-xl font-bold tracking-tight text-foreground">
-                        Lock Onto 1 Single Concept
+                        Lock Onto 1 Concept
                       </h2>
                       <p className="text-xs sm:text-sm text-text-sub mt-1">
-                        Zero multitasking. Enter one specific target for this sprint.
+                        Zero multitasking. Choose one focused target for this sprint.
                       </p>
                     </div>
 
-                    {/* Quick-Pick from 80/20 Priorities if available */}
                     {pinnedCards.length > 0 && (
-                      <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-2">
-                        <div className="text-[11px] font-bold text-amber-300 flex items-center gap-1.5">
-                          <Star className="w-3.5 h-3.5 fill-amber-300" />
-                          <span>Quick-Pick from 80/20 High-Yield Priorities:</span>
+                      <div className="p-3 rounded-lg bg-warning-dim/60 border border-warning/30 space-y-2">
+                        <div className="text-[11px] font-bold text-warning-text flex items-center gap-1.5">
+                          <Star className="w-3.5 h-3.5 fill-current" />
+                          <span>Quick-pick from Core 20% Priorities:</span>
                         </div>
                         <div className="flex flex-wrap gap-1.5">
                           {pinnedCards.map(p => (
@@ -2066,10 +2199,12 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
                               onClick={() => {
                                 setPfTarget(p.concept);
                                 setPfSubjectId(p.subjectId);
+                                setFormError(null);
                               }}
-                              className="text-xs px-2.5 py-1 rounded-lg bg-surface hover:bg-hover border border-subtle text-foreground text-left transition-colors"
+                              className="inline-flex items-center gap-1.5 text-xs px-3 min-h-[36px] rounded-md bg-elevated hover:bg-hover border border-subtle text-foreground text-left transition-colors"
                             >
-                              ⭐ {p.concept}
+                              <Star className="w-3 h-3 text-warning-text fill-current flex-shrink-0" />
+                              <span className="truncate max-w-[200px]">{p.concept}</span>
                             </button>
                           ))}
                         </div>
@@ -2077,41 +2212,44 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
                     )}
 
                     <div className="space-y-1.5">
-                      <label className="text-xs font-semibold text-text-sub">Target Concept</label>
+                      <label htmlFor="pf-target" className="text-xs font-semibold text-text-sub">Target Concept</label>
                       <Input
+                        id="pf-target"
                         placeholder='e.g. "Microtasks vs Macrotasks priority queue"'
                         value={pfTarget}
-                        onChange={(e) => setPfTarget(e.target.value)}
+                        onChange={(e) => { setPfTarget(e.target.value); setFormError(null); }}
                         autoFocus
-                        className="h-12 text-sm sm:text-base font-medium"
+                        className="font-medium"
                       />
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-1">
                       <div className="space-y-1.5">
-                        <label className="text-xs font-semibold text-text-sub">Subject Workspace</label>
+                        <label htmlFor="pf-subject" className="text-xs font-semibold text-text-sub">Workspace</label>
                         <select
-                          className="flex h-11 w-full rounded-lg border border-subtle bg-surface px-3 py-2 text-sm text-foreground shadow-sm focus:outline-none focus:border-indigo-500"
+                          id="pf-subject"
+                          className="flex min-h-[44px] h-11 w-full rounded-md border border-subtle bg-surface px-3 py-2 text-base sm:text-sm text-foreground shadow-sm focus:outline-none focus:border-brand focus:ring-2 focus:ring-brand/20"
                           value={pfSubjectId}
                           onChange={(e) => setPfSubjectId(e.target.value)}
                         >
                           {subjects.map(s => (
-                            <option key={s.id} value={s.id}>{s.icon} {s.name}</option>
+                            <option key={s.id} value={s.id}>{s.name}</option>
                           ))}
                         </select>
                       </div>
 
                       <div className="space-y-1.5">
-                        <label className="text-xs font-semibold text-text-sub">Sprint Duration</label>
+                        <span className="text-xs font-semibold text-text-sub block">Duration</span>
                         <div className="grid grid-cols-3 gap-1.5">
                           {[15, 25, 45].map(d => (
                             <button
                               key={d}
                               type="button"
-                              className={`h-11 rounded-lg text-xs font-bold border transition-colors ${
+                              aria-pressed={pfDuration === d}
+                              className={`min-h-[44px] h-11 rounded-md text-xs font-bold border tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                                 pfDuration === d
-                                  ? 'bg-indigo-600 text-white border-indigo-500'
-                                  : 'bg-surface text-text-sub border-subtle hover:bg-hover'
+                                  ? 'bg-brand text-white border-brand shadow-sm'
+                                  : 'bg-surface text-text-sub border-subtle hover:bg-hover hover:text-foreground'
                               }`}
                               onClick={() => setPfDuration(d)}
                             >
@@ -2123,22 +2261,23 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
                     </div>
 
                     <Button
-                      className="w-full h-11 font-semibold gap-1.5 mt-4"
+                      className="w-full font-semibold gap-1.5 mt-2"
                       onClick={() => {
                         if (!pfTarget.trim()) {
-                          alert('Please enter your target concept.');
+                          setFormError('Please enter your target concept.');
                           return;
                         }
+                        setFormError(null);
                         setPfStep(2);
                       }}
                     >
-                      <span>Next: Phone Out of Sight</span>
+                      <span>Next: Distraction Check</span>
                       <ChevronRight className="w-4 h-4" />
                     </Button>
                   </div>
                 )}
 
-                {/* Step 2: Phone Out-of-Sight Confirmation (Enforced) */}
+                {/* Step 2: Phone Out-of-Sight Confirmation */}
                 {pfStep === 2 && (
                   <div className="space-y-4 animate-fade-in">
                     <div>
@@ -2146,57 +2285,69 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
                         Phone Out-of-Sight Protocol
                       </h2>
                       <p className="text-xs sm:text-sm text-text-sub mt-1">
-                        Cognitive neuroscience verification (Dr. Sahar Yousef & UT Austin).
+                        Dr. Sahar Yousef &amp; UT Austin attention protocol.
                       </p>
                     </div>
 
-                    {/* Neuroscience Alert Banner */}
-                    <div className="p-3.5 rounded-xl border border-indigo-500/30 bg-indigo-500/10 text-xs text-text-sub leading-relaxed space-y-1">
-                      <div className="font-bold text-foreground flex items-center gap-1.5">
-                        <Brain className="w-4 h-4 text-indigo-400" />
+                    <div className="p-3.5 rounded-lg border border-brand/25 bg-brand-dim/60 text-xs text-text-sub leading-relaxed space-y-1.5">
+                      <div className="font-bold text-brand-text flex items-center gap-1.5">
+                        <Brain className="w-4 h-4 flex-shrink-0" />
                         <span>Brain Drain Research</span>
                       </div>
                       <p>
-                        Research shows having a smartphone in visual view (even face down or powered off) significantly reduces fluid intelligence and active working memory by occupying subconscious attentional bandwidth.
+                        Keeping a smartphone within view — even silent or face down — drains working memory capacity and lowers fluid reasoning.
                       </p>
                     </div>
 
-                    <div
-                      onClick={() => setPfPhoneLocked(!pfPhoneLocked)}
-                      className={`p-4 rounded-xl border cursor-pointer transition-all flex items-center justify-between ${
+                    <button
+                      type="button"
+                      aria-pressed={pfPhoneLocked}
+                      onClick={() => { setPfPhoneLocked(!pfPhoneLocked); setFormError(null); }}
+                      className={`w-full p-4 rounded-lg border text-left transition-all flex items-center justify-between gap-3 min-h-[68px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                         pfPhoneLocked
-                          ? 'border-emerald-500/50 bg-emerald-500/10'
+                          ? 'border-success/50 bg-success-dim/60'
                           : 'border-subtle bg-surface hover:bg-hover'
                       }`}
                     >
-                      <div className="flex items-center gap-3">
-                        <span className="text-2xl">📵</span>
-                        <div>
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span
+                          className={`w-10 h-10 rounded-md flex items-center justify-center flex-shrink-0 border ${
+                            pfPhoneLocked
+                              ? 'bg-success-dim border-success/40 text-success-text'
+                              : 'bg-elevated border-subtle text-text-sub'
+                          }`}
+                        >
+                          {pfPhoneLocked ? <ShieldCheck className="w-5 h-5" /> : <Smartphone className="w-5 h-5" />}
+                        </span>
+                        <div className="min-w-0">
                           <div className="font-semibold text-sm text-foreground">Phone Out of Visual Sight</div>
-                          <div className="text-xs text-text-sub">Placed in another room, drawer, or bag</div>
+                          <div className="text-xs text-text-sub">Another room, drawer, or zipped bag</div>
                         </div>
                       </div>
-                      <div className={`w-6 h-6 rounded-md border flex items-center justify-center transition-colors ${
-                        pfPhoneLocked ? 'bg-emerald-500 border-emerald-500 text-white' : 'border-subtle'
-                      }`}>
+                      <span
+                        className={`w-6 h-6 rounded-md border flex items-center justify-center flex-shrink-0 transition-colors ${
+                          pfPhoneLocked ? 'bg-success border-success text-white' : 'border-focus bg-elevated'
+                        }`}
+                      >
                         {pfPhoneLocked && <Check className="w-4 h-4 stroke-[3]" />}
-                      </div>
-                    </div>
+                      </span>
+                    </button>
 
-                    <div className="flex items-center justify-between gap-3 pt-4">
-                      <Button variant="ghost" onClick={() => setPfStep(1)}>Back</Button>
+                    <div className="flex items-center justify-between gap-3 pt-2">
+                      <Button variant="ghost" onClick={() => { setFormError(null); setPfStep(1); }}>Back</Button>
                       <Button
                         onClick={() => {
                           if (!pfPhoneLocked) {
-                            alert('Please toggle the Phone Out-of-Sight confirmation to proceed.');
+                            setFormError('Confirm your phone is out of sight to proceed.');
                             return;
                           }
+                          setFormError(null);
                           setPfStep(3);
                         }}
                         disabled={!pfPhoneLocked}
-                        className={`gap-1.5 font-semibold ${!pfPhoneLocked ? 'opacity-50 cursor-not-allowed' : ''}`}
+                        className="gap-1.5 font-semibold"
                       >
-                        <span>Next: Regret Shredder</span>
+                        <span>Next: Mind Dump</span>
                         <ChevronRight className="w-4 h-4" />
                       </Button>
                     </div>
@@ -2208,39 +2359,39 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
                   <div className="space-y-4 animate-fade-in">
                     <div>
                       <h2 className="text-lg sm:text-xl font-bold tracking-tight text-foreground">
-                        A/B Overthinking & Regret Shredder
+                        Worry &amp; Regret Shredder
                       </h2>
                       <p className="text-xs sm:text-sm text-text-sub mt-1">
-                        Purge lingering worries and past wasted time so your working memory is 100% liberated.
+                        Offload distracting thoughts so working memory starts clean.
                       </p>
                     </div>
 
-                    <div className={`space-y-3 transition-all duration-500 ${shredAnimation ? 'scale-90 opacity-0 blur-md' : 'scale-100 opacity-100'}`}>
-                      <div className="space-y-1">
-                        <label className="text-xs font-semibold text-text-sub flex items-center gap-1">
-                          <span>A: Uncontrollable Worries & Tasks</span>
-                          <span className="text-text-ter font-normal">(Dump anything buzzing in your mind)</span>
+                    <div className={`space-y-3 transition-all duration-500 ${shredAnimation ? 'scale-95 opacity-0 blur-sm' : 'scale-100 opacity-100'}`}>
+                      <div className="space-y-1.5">
+                        <label htmlFor="pf-worry" className="text-xs font-semibold text-text-sub block">
+                          A · Open Loops &amp; Worries
                         </label>
                         <Textarea
-                          placeholder="Errands, unresolved emails, anxieties..."
+                          id="pf-worry"
+                          placeholder="Errands, unread messages, nagging tasks..."
                           rows={2}
                           value={pfWorryDump}
                           onChange={(e) => setPfWorryDump(e.target.value)}
-                          className="text-xs"
+                          className="min-h-[76px]"
                         />
                       </div>
 
-                      <div className="space-y-1">
-                        <label className="text-xs font-semibold text-text-sub flex items-center gap-1">
-                          <span>B: Past Wasted Time & Procrastination Regret</span>
-                          <span className="text-text-ter font-normal">(Forgive lost hours)</span>
+                      <div className="space-y-1.5">
+                        <label htmlFor="pf-regret" className="text-xs font-semibold text-text-sub block">
+                          B · Past Wasted Time
                         </label>
                         <Textarea
-                          placeholder="e.g. 'I wasted 2 hours scrolling earlier, but this sprint is a clean slate.'"
+                          id="pf-regret"
+                          placeholder="e.g. 'Earlier doesn't matter — this sprint is a clean slate.'"
                           rows={2}
                           value={pfRegretDump}
                           onChange={(e) => setPfRegretDump(e.target.value)}
-                          className="text-xs"
+                          className="min-h-[76px]"
                         />
                       </div>
                     </div>
@@ -2255,19 +2406,19 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
                             setPfWorryDump('');
                             setPfRegretDump('');
                             setShredAnimation(false);
-                            showToast('🗑️ Overthinking & Regret Shredded! Working memory cleared.');
-                          }, 600);
+                            showToast('Mental clutter shredded. Working memory cleared.');
+                          }, 500);
                         }}
-                        className="w-full text-xs gap-1.5 border-dashed border-red-500/30 text-red-400 hover:bg-red-500/10"
+                        className="w-full gap-1.5 border-dashed border-destructive/35 text-destructive-text hover:bg-destructive-dim"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>Shred & Dissolve Cognition</span>
+                        <Trash2 className="w-4 h-4" />
+                        <span>Shred &amp; Clear</span>
                       </Button>
                     )}
 
-                    <div className="flex items-center justify-between gap-3 pt-4">
-                      <Button variant="ghost" onClick={() => setPfStep(2)}>Back</Button>
-                      <Button onClick={handleLaunchSprint} className="gap-2 font-bold px-6 shadow-lg shadow-indigo-600/30">
+                    <div className="flex items-center justify-between gap-3 pt-2">
+                      <Button variant="ghost" onClick={() => { setFormError(null); setPfStep(2); }}>Back</Button>
+                      <Button onClick={handleLaunchSprint} className="gap-2 font-bold px-6">
                         <Play className="w-4 h-4 fill-current" />
                         <span>Launch {pfDuration}m Sprint</span>
                       </Button>
@@ -2281,99 +2432,104 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
 
         {/* ── VIEW 3: FOCUS SPRINT & ANTI-ILLUSION SCRATCHPAD ── */}
         {currentView === 'sprint' && (
-          <div className="max-w-lg mx-auto py-6 sm:py-10 flex flex-col items-center text-center space-y-5">
-            
-            {/* Target Display */}
-            <div className="space-y-1">
-              <Badge variant="default" className="text-xs">
+          <div className="max-w-lg mx-auto py-4 sm:py-10 flex flex-col items-center text-center space-y-6">
+            <div className="space-y-1.5">
+              <Badge variant="default">
                 {subjects.find(s => s.id === pfSubjectId)?.name || 'Deep Focus'}
               </Badge>
-              <h2 className="text-lg sm:text-2xl font-bold text-foreground max-w-md mx-auto">{pfTarget}</h2>
+              <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground max-w-md mx-auto">
+                {pfTarget}
+              </h2>
             </div>
 
-            {/* Circular Timer Display */}
-            <div className="relative w-48 h-48 sm:w-60 sm:h-60 flex items-center justify-center my-2">
-              <svg className="w-full h-full -rotate-90 transform" viewBox="0 0 200 200">
+            {/* Circular Timer Ring with subtle ambient glow */}
+            <div className="relative w-52 h-52 sm:w-64 sm:h-64 flex items-center justify-center">
+              <div
+                aria-hidden="true"
+                className="absolute inset-4 rounded-full bg-brand/10 blur-2xl pointer-events-none"
+              />
+              <svg className="relative w-full h-full -rotate-90 transform" viewBox="0 0 200 200" aria-hidden="true">
                 <circle
                   cx="100"
                   cy="100"
                   r="88"
                   className="stroke-surface"
-                  strokeWidth="8"
+                  strokeWidth="7"
                   fill="none"
                 />
                 <circle
                   cx="100"
                   cy="100"
                   r="88"
-                  stroke="currentColor"
-                  className="text-indigo-500 transition-all duration-1000 ease-linear"
-                  strokeWidth="8"
+                  stroke="var(--brand)"
+                  strokeWidth="7"
                   strokeDasharray={CIRC}
                   strokeDashoffset={CIRC * (1 - sprintTimeRemaining / sprintDurationSeconds)}
                   strokeLinecap="round"
                   fill="none"
+                  className="transition-all duration-1000 ease-linear"
                 />
               </svg>
 
               <div className="absolute inset-0 flex flex-col items-center justify-center">
-                <span className="text-3xl sm:text-4xl font-extralight tracking-tight font-mono text-foreground">
+                <span className="text-4xl sm:text-5xl font-light tracking-tight font-mono tabular-nums text-foreground">
                   {Math.floor(sprintTimeRemaining / 60)}:{String(sprintTimeRemaining % 60).padStart(2, '0')}
                 </span>
-                <span className="text-[11px] text-text-ter uppercase tracking-wider font-semibold mt-1">
-                  {isSprintRunning ? 'Deep Flow Sprint' : 'Paused (Space to toggle)'}
+                <span className="text-[11px] text-text-ter uppercase tracking-wider font-semibold mt-1.5">
+                  {isSprintRunning ? 'Deep Flow' : 'Paused'}
                 </span>
               </div>
             </div>
 
-            {/* Checkpoint 3: Anti-"Illusion of Competence" Guard & Anchor Scratchpad */}
-            <div className="w-full rounded-xl border border-indigo-500/25 bg-surface/80 p-3.5 text-left space-y-2 shadow-sm">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-indigo-400 flex items-center gap-1.5">
+            {/* Anti-Illusion Scratchpad */}
+            <div className="w-full rounded-lg border border-subtle bg-elevated p-4 text-left space-y-2 shadow-card">
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="sprint-cue" className="text-[11px] font-bold uppercase tracking-wider text-brand-text flex items-center gap-1.5">
                   <Shield className="w-3.5 h-3.5" />
-                  <span>Anti-Illusion of Competence Guard</span>
-                </span>
-                <span className="text-[10px] font-mono text-text-ter">
-                  {sprintCue.length} / 60 chars
+                  <span>Anchor Scratchpad</span>
+                </label>
+                <span className="text-[11px] font-mono tabular-nums text-text-ter">
+                  {sprintCue.length}/60
                 </span>
               </div>
-              <p className="text-[11px] text-text-sub leading-snug">
-                Dr. Barbara Oakley Protocol: Freeform note-taking & copy-pasting during study induce a false illusion of competence. Focus 100% on comprehension. Only record 1-2 anchor keywords below:
+              <p className="text-xs text-text-sub leading-relaxed">
+                Avoid full note-taking during study. Capture only 1–2 anchor keywords for your closed-book blurt:
               </p>
               <Input
-                placeholder="Anchor word or formula only (max 60 chars)..."
+                id="sprint-cue"
+                placeholder="One anchor word or formula..."
                 value={sprintCue}
                 maxLength={60}
                 onChange={(e) => setSprintCue(e.target.value)}
-                className="text-xs h-9 bg-background/50 border-subtle font-mono"
+                className="font-mono"
               />
             </div>
 
-            {/* Checkpoint 4: Hippocampal Replay Micro-Pause Manual Button */}
-            <div className="w-full p-3 rounded-xl border border-subtle bg-surface/50 flex items-center justify-between gap-3 text-xs">
-              <div className="text-left flex items-center gap-2">
-                <Brain className="w-4 h-4 text-purple-400 flex-shrink-0" />
-                <span className="text-[11px] text-text-sub">
-                  Auto-triggers every 7.5 min. Or trigger now:
+            {/* Manual Gap Pause Trigger */}
+            <div className="w-full p-3.5 rounded-lg border border-subtle bg-surface flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-left">
+              <div className="flex items-center gap-2.5">
+                <Brain className="w-4 h-4 text-neural-text flex-shrink-0" />
+                <span className="text-xs text-text-sub">
+                  Auto-triggers a 15s hippocampal pause every 7.5 min.
                 </span>
               </div>
               <Button
-                size="xs"
+                size="sm"
                 variant="outline"
                 onClick={triggerManualGapPause}
-                className="text-[11px] h-7 border-purple-500/40 text-purple-300 hover:bg-purple-500/20 flex-shrink-0"
+                className="text-xs border-neural/35 text-neural-text hover:bg-neural-dim flex-shrink-0"
               >
-                15s Gap Pause Now
+                15s Gap Pause
               </Button>
             </div>
 
-            {/* Sprint Controls */}
-            <div className="flex items-center gap-3 w-full justify-center pt-2">
+            {/* Sprint Primary Controls */}
+            <div className="grid grid-cols-2 gap-3 w-full pt-1">
               <Button
                 variant="secondary"
                 size="lg"
                 onClick={() => setIsSprintRunning(!isSprintRunning)}
-                className="gap-2 font-semibold text-xs sm:text-sm px-6"
+                className="gap-2 font-semibold"
               >
                 {isSprintRunning ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
                 <span>{isSprintRunning ? 'Pause' : 'Resume'}</span>
@@ -2383,7 +2539,7 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
                 variant="default"
                 size="lg"
                 onClick={handleFinishSprint}
-                className="gap-2 font-semibold text-xs sm:text-sm px-6 bg-emerald-600 hover:bg-emerald-500 shadow-lg shadow-emerald-600/25"
+                className="gap-2 font-semibold bg-success hover:opacity-90"
               >
                 <Check className="w-4 h-4" />
                 <span>Finish Sprint</span>
@@ -2394,81 +2550,101 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
 
         {/* ── VIEW 4: CLOSED-BOOK FEYNMAN "BLURT" CAPTURE ── */}
         {currentView === 'blurt' && (
-          <div className="max-w-xl mx-auto py-4 sm:py-8 space-y-5 animate-fade-in">
-            {/* Strict Closed-Book Warning Banner */}
-            <div className="p-4 rounded-xl border border-red-500/40 bg-red-500/10 flex items-start gap-3">
-              <span className="text-xl">🛑</span>
+          <div className="max-w-xl mx-auto py-3 sm:py-6 space-y-5 animate-fade-in">
+            <div className="p-4 rounded-lg border border-destructive/30 bg-destructive-dim flex items-start gap-3">
+              <ShieldAlert className="w-5 h-5 text-destructive-text flex-shrink-0 mt-0.5" />
               <div className="text-xs sm:text-sm text-text-sub leading-relaxed">
-                <strong className="text-foreground block font-bold mb-0.5">Closed-Book Active Recall Protocol Enforced</strong>
-                Close all books, videos, and documentation. Do not peek. The cognitive retrieval struggle right now forces your brain to build permanent synaptic architecture.
+                <strong className="text-destructive-text block font-bold mb-0.5">Closed-Book Active Recall</strong>
+                Close books, videos, and docs. Retrieving from memory without peeking builds lasting synaptic pathways.
               </div>
             </div>
 
-            <div className="space-y-1 text-center">
-              <Badge variant="outline" className="text-xs">
+            <div className="space-y-1.5 text-center">
+              <Badge variant="outline">
                 {subjects.find(s => s.id === pfSubjectId)?.name || 'Feynman Synthesis'}
               </Badge>
-              <h2 className="text-xl sm:text-2xl font-bold text-foreground">{pfTarget}</h2>
+              <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">{pfTarget}</h2>
             </div>
 
-            {/* Form Fields with Strict Length and Validation */}
-            <div className="space-y-4">
+            {formError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive-dim px-3 py-2.5 text-xs text-destructive-text"
+              >
+                <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                <span>{formError}</span>
+              </div>
+            )}
+
+            <div className="rounded-xl border border-subtle bg-elevated p-5 sm:p-6 shadow-card space-y-4">
               <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-xs">
-                  <label className="font-semibold text-foreground">
-                    Concise Feynman Synthesis (Explain to a 10-year-old)
+                <div className="flex items-center justify-between text-xs gap-2">
+                  <label htmlFor="blurt-feynman" className="font-semibold text-foreground">
+                    Feynman Synthesis
                   </label>
-                  <span className={`font-mono text-xs ${blurtFeynman.length > 300 ? 'text-amber-400 font-bold' : 'text-text-ter'}`}>
-                    {blurtFeynman.length} / 350 max
+                  <span
+                    className={`font-mono text-xs tabular-nums ${
+                      blurtFeynman.length > 300 ? 'text-warning-text font-bold' : 'text-text-ter'
+                    }`}
+                  >
+                    {blurtFeynman.length}/350
                   </span>
                 </div>
                 <Textarea
-                  placeholder="Explain this concept simply without jargon in your own words. Why does it work? (Capped at 350 characters to enforce true distillation)"
+                  id="blurt-feynman"
+                  placeholder="Explain this concept simply in your own words without jargon..."
                   rows={4}
                   maxLength={350}
                   value={blurtFeynman}
-                  onChange={(e) => setBlurtFeynman(e.target.value)}
+                  onChange={(e) => { setBlurtFeynman(e.target.value); setFormError(null); }}
                   autoFocus
-                  className="text-sm leading-relaxed"
+                />
+                <Progress
+                  value={blurtFeynman.length}
+                  max={350}
+                  className="h-1"
+                  indicatorColor={blurtFeynman.length > 315 ? 'var(--amber-solid)' : 'var(--brand)'}
                 />
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-foreground flex items-center justify-between">
-                  <span>Future Self-Test Question <span className="text-red-400">*</span></span>
-                  <span className="text-text-ter font-normal">To test tomorrow's recall</span>
+                <label htmlFor="blurt-selftest" className="text-xs font-semibold text-foreground flex items-center justify-between gap-2">
+                  <span>Self-Test Question <span className="text-destructive-text">*</span></span>
+                  <span className="text-text-ter font-normal">Prompt for tomorrow</span>
                 </label>
                 <Input
-                  placeholder='e.g. "What triggers an event loop microtask vs a macrotask?"'
+                  id="blurt-selftest"
+                  placeholder='e.g. "What triggers a microtask before a macrotask?"'
                   maxLength={200}
                   value={blurtSelfTest}
-                  onChange={(e) => setBlurtSelfTest(e.target.value)}
-                  className="text-sm font-medium"
+                  onChange={(e) => { setBlurtSelfTest(e.target.value); setFormError(null); }}
                 />
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-foreground flex items-center justify-between">
-                  <span>Anchor Connection / Analogy <span className="text-red-400">*</span></span>
-                  <span className="text-text-ter font-normal">Link to existing knowledge</span>
+                <label htmlFor="blurt-anchor" className="text-xs font-semibold text-foreground flex items-center justify-between gap-2">
+                  <span>Anchor Analogy <span className="text-destructive-text">*</span></span>
+                  <span className="text-text-ter font-normal">Link to prior knowledge</span>
                 </label>
                 <Input
-                  placeholder='e.g. "Like an ambulance having right-of-way over standard cars"'
+                  id="blurt-anchor"
+                  placeholder='e.g. "Like an ambulance cutting ahead at a red light"'
                   maxLength={150}
                   value={blurtAnchor}
-                  onChange={(e) => setBlurtAnchor(e.target.value)}
-                  className="text-sm"
+                  onChange={(e) => { setBlurtAnchor(e.target.value); setFormError(null); }}
                 />
               </div>
 
               <Button
                 size="lg"
                 onClick={handlePushToStack}
-                className="w-full font-bold gap-2 text-sm sm:text-base shadow-xl shadow-indigo-600/30 mt-4"
+                className="w-full font-bold gap-2 mt-2"
               >
                 <NeuralStackLogo className="w-4 h-4" animated={false} />
                 <span>Push to Knowledge Stack</span>
-                <span className="text-xs bg-white/20 px-1.5 py-0.5 rounded font-mono font-normal">Ctrl+Enter</span>
+                <kbd className="hidden sm:inline-flex text-[10px] bg-white/20 px-1.5 py-0.5 rounded font-mono font-normal">
+                  Ctrl+Enter
+                </kbd>
               </Button>
             </div>
           </div>
@@ -2476,21 +2652,21 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
 
         {/* ── VIEW 5: MANDATORY 5-MINUTE DIFFUSE MODE RECOVERY ── */}
         {currentView === 'diffuse' && (
-          <div className="max-w-md mx-auto py-8 sm:py-16 text-center space-y-6">
-            <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-full bg-gradient-to-tr from-indigo-500/20 to-purple-500/10 mx-auto animate-breathe flex items-center justify-center">
-              <div className="w-16 h-16 rounded-full bg-indigo-500/30 blur-md" />
+          <div className="max-w-md mx-auto py-10 sm:py-16 text-center space-y-6">
+            <div className="w-28 h-28 rounded-full bg-brand/15 mx-auto animate-breathe flex items-center justify-center border border-brand/25">
+              <div className="w-16 h-16 rounded-full bg-brand/25 blur-md" />
             </div>
 
             <div className="space-y-2">
-              <h2 className="text-xl sm:text-2xl font-bold text-foreground">
-                5-Minute Diffuse Mode Recovery
+              <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">
+                5-Minute Diffuse Recovery
               </h2>
               <p className="text-xs sm:text-sm text-text-sub leading-relaxed max-w-sm mx-auto">
-                Dr. Barbara Oakley Protocol: Step completely away from all screens. Walk around, drink water, or look out a window. Absolutely no social scrolling — your unconscious default mode network is actively wiring synapses.
+                Step away from screens. Walk, drink water, or look outside — no scrolling. Your default mode network is wiring synapses.
               </p>
             </div>
 
-            <div className="text-4xl sm:text-5xl font-extralight font-mono text-foreground">
+            <div className="text-5xl font-light font-mono tabular-nums text-foreground">
               {Math.floor(diffuseTimeRemaining / 60)}:{String(diffuseTimeRemaining % 60).padStart(2, '0')}
             </div>
 
@@ -2499,167 +2675,168 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
               onClick={() => setCurrentView('command-deck')}
               className="text-text-sub hover:text-foreground text-xs"
             >
-              Skip → Return to Command Deck
+              Skip to Command Deck
             </Button>
           </div>
         )}
 
         {/* ── VIEW 6: RECALL CHECK QUEUE DRILL ── */}
         {currentView === 'recall' && (
-          <div className="w-full max-w-xl mx-auto py-3 sm:py-8 px-2 sm:px-4">
+          <div className="w-full max-w-xl mx-auto py-2 sm:py-6">
             {(() => {
               const currentCard = recallQueue[recallIndex];
               if (!currentCard) return null;
               const subj = subjects.find(s => s.id === currentCard.subjectId);
-              const accentColor = subj?.color || 'var(--indigo)';
+              const accentColor = subj?.color || '#5B6AF0';
 
               return (
                 <div className="w-full space-y-4">
-                  <div className="flex items-center justify-between text-xs sm:text-sm font-semibold text-text-sub px-1">
-                    <span>Card {recallIndex + 1} of {recallQueue.length}</span>
+                  <div className="flex items-center justify-between text-xs sm:text-sm font-semibold text-text-sub">
+                    <span className="tabular-nums">Card {recallIndex + 1} of {recallQueue.length}</span>
                     <Button
                       variant="ghost"
-                      size="xs"
+                      size="sm"
                       onClick={() => setCurrentView('command-deck')}
-                      className="text-text-ter hover:text-foreground gap-1"
+                      className="text-text-ter hover:text-foreground gap-1.5"
                     >
-                      <X className="w-3.5 h-3.5" />
-                      <span>Exit Drill</span>
+                      <X className="w-4 h-4" />
+                      <span>Exit</span>
                     </Button>
                   </div>
 
                   <Progress
                     value={recallIndex + 1}
                     max={recallQueue.length}
-                    className="h-1.5 sm:h-2"
+                    className="h-2"
                   />
 
-                  {/* 3D Flashcard Container */}
-                  <div className="fc-card-container w-full min-h-[380px] sm:min-h-[440px]">
+                  <div className="fc-card-container w-full">
                     <div className={`fc-card ${recallFlipped ? 'flipped' : ''}`}>
-                      
-                      {/* FRONT FACE: Question Only */}
-                      <div className="fc-face fc-front border border-subtle bg-elevated rounded-2xl p-6 sm:p-8 flex flex-col justify-between shadow-xl">
+                      {/* FRONT FACE */}
+                      <div className="fc-face fc-front p-5 sm:p-8 justify-between">
                         <div className="w-full flex justify-center">
-                          <span
-                            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider"
-                            style={{
-                              backgroundColor: `${accentColor}18`,
-                              color: accentColor,
-                              border: `1px solid ${accentColor}35`
-                            }}
-                          >
-                            <span>{subj?.icon || '🧠'}</span>
+                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-surface border border-subtle text-foreground">
+                            <span
+                              className="w-2 h-2 rounded-full"
+                              style={{ backgroundColor: accentColor }}
+                              aria-hidden="true"
+                            />
+                            <SubjectIcon icon={subj?.icon} className="w-3.5 h-3.5 text-text-sub" />
                             <span>{currentCard.subjectName || subj?.name}</span>
                           </span>
                         </div>
 
-                        <div className="my-auto py-4 space-y-2 text-center">
-                          <span className="text-xs font-bold uppercase tracking-wider text-text-ter">
-                            Self-Test Retrieval Prompt:
+                        <div className="my-auto py-6 space-y-2.5 text-center">
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-text-ter">
+                            Retrieval Prompt
                           </span>
-                          <p className="text-base sm:text-xl font-bold text-foreground leading-relaxed max-w-md mx-auto">
+                          <p className="text-lg sm:text-xl font-bold text-foreground leading-relaxed max-w-md mx-auto">
                             {currentCard.selfTest}
                           </p>
                         </div>
 
                         <div className="w-full space-y-3 pt-2">
                           <Input
-                            placeholder="Type or mentally retrieve your answer…"
+                            placeholder="Mentally recall or type your answer..."
                             value={recallUserAnswer}
                             onChange={(e) => setRecallUserAnswer(e.target.value)}
                             onKeyDown={(e) => {
                               if (e.key === 'Enter') setRecallFlipped(true);
                             }}
                             autoFocus
-                            className="text-center h-12 text-sm sm:text-base font-medium max-w-md mx-auto"
+                            className="text-center font-medium max-w-md mx-auto"
                           />
 
                           <Button
                             size="lg"
                             onClick={() => setRecallFlipped(true)}
-                            className="w-full max-w-md mx-auto flex font-bold gap-2 shadow-lg shadow-indigo-600/30"
+                            className="w-full max-w-md mx-auto flex font-bold gap-2"
                           >
-                            <span>Reveal Feynman Explanation</span>
-                            <span className="text-xs bg-white/20 px-1.5 py-0.5 rounded font-mono font-normal">Enter</span>
+                            <Eye className="w-4 h-4" />
+                            <span>Reveal Explanation</span>
+                            <kbd className="hidden sm:inline-flex text-[10px] bg-white/20 px-1.5 py-0.5 rounded font-mono font-normal">
+                              Enter
+                            </kbd>
                           </Button>
                         </div>
                       </div>
 
-                      {/* BACK FACE: Feynman Explanation & Grading */}
-                      <div className="fc-face fc-back border border-subtle bg-elevated rounded-2xl p-6 sm:p-8 flex flex-col justify-between shadow-xl">
+                      {/* BACK FACE */}
+                      <div className="fc-face fc-back p-5 sm:p-8 justify-between">
                         <div>
-                          <div className="flex items-center justify-between border-b border-subtle pb-3 mb-3">
-                            <span
-                              className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wide"
-                              style={{
-                                backgroundColor: `${accentColor}18`,
-                                color: accentColor,
-                                border: `1px solid ${accentColor}35`
-                              }}
-                            >
-                              <span>{subj?.icon || '📁'}</span>
+                          <div className="flex items-center justify-between gap-2 border-b border-subtle pb-3 mb-4">
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-surface border border-subtle text-foreground">
+                              <span
+                                className="w-2 h-2 rounded-full"
+                                style={{ backgroundColor: accentColor }}
+                                aria-hidden="true"
+                              />
+                              <SubjectIcon icon={subj?.icon} className="w-3.5 h-3.5 text-text-sub" />
                               <span>{currentCard.subjectName || subj?.name}</span>
                             </span>
-                            <span className="text-xs font-bold text-text-ter uppercase tracking-wider">Feynman Synthesis</span>
+                            <span className="text-[11px] font-bold text-text-ter uppercase tracking-wider">
+                              Feynman Synthesis
+                            </span>
                           </div>
 
                           <div
-                            className="rounded-xl p-4 sm:p-5 bg-surface border-l-4 text-xs sm:text-sm text-foreground leading-relaxed my-2"
+                            className="rounded-lg p-4 sm:p-5 bg-surface border-l-4 text-sm text-foreground leading-relaxed"
                             style={{ borderLeftColor: accentColor }}
                           >
                             {currentCard.feynman}
                           </div>
 
                           {currentCard.anchor && (
-                            <div className="rounded-lg p-2.5 sm:p-3 bg-surface/60 border border-subtle text-xs text-text-sub flex items-center gap-2 mt-2">
-                              <span className="font-bold text-text-ter">Anchor Link:</span>
+                            <div className="rounded-md p-3 bg-surface border border-subtle text-xs text-text-sub mt-3 leading-relaxed">
+                              <span className="font-bold text-foreground">Anchor: </span>
                               <span className="italic">{currentCard.anchor}</span>
                             </div>
                           )}
                         </div>
 
-                        <div className="pt-4 border-t border-subtle space-y-2.5">
-                          <p className="text-xs font-semibold text-text-sub text-center">
-                            Rate your mental retrieval accuracy:
+                        <div className="pt-5 border-t border-subtle space-y-2.5 mt-4">
+                          <p className="text-xs font-medium text-text-ter text-center">
+                            How accurately did you retrieve this?
                           </p>
-                          <div className="grid grid-cols-3 gap-2 sm:gap-3 w-full">
+                          <div className="grid grid-cols-3 gap-2.5 w-full">
                             <button
+                              type="button"
                               onClick={() => handleQueueRecallRate('hard')}
-                              className="flex flex-col items-center justify-center py-2 px-2 sm:px-3 rounded-xl border border-red-500/30 bg-red-500/10 hover:bg-red-500/20 text-red-400 font-bold transition-all text-xs"
+                              className="min-h-[56px] flex flex-col items-center justify-center py-2 px-2 rounded-lg border border-destructive/30 bg-destructive-dim hover:opacity-90 text-destructive-text font-bold transition-all text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             >
                               <span className="flex items-center gap-1">
-                                <kbd className="px-1 py-0.2 rounded bg-black/30 text-[10px]">1</kbd>
+                                <kbd className="hidden sm:inline px-1 rounded bg-elevated/60 text-[10px] font-mono">1</kbd>
                                 <span>Hard</span>
                               </span>
-                              <span className="text-[10px] text-red-400/70 font-normal">Reset to 1d</span>
+                              <span className="text-[10px] opacity-80 font-normal mt-0.5">Reset · 1d</span>
                             </button>
 
                             <button
+                              type="button"
                               onClick={() => handleQueueRecallRate('good')}
-                              className="flex flex-col items-center justify-center py-2 px-2 sm:px-3 rounded-xl border border-indigo-500/40 bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 font-bold transition-all text-xs"
+                              className="min-h-[56px] flex flex-col items-center justify-center py-2 px-2 rounded-lg border border-brand/30 bg-brand-dim hover:opacity-90 text-brand-text font-bold transition-all text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             >
                               <span className="flex items-center gap-1">
-                                <kbd className="px-1 py-0.2 rounded bg-black/30 text-[10px]">2</kbd>
+                                <kbd className="hidden sm:inline px-1 rounded bg-elevated/60 text-[10px] font-mono">2</kbd>
                                 <span>Good</span>
                               </span>
-                              <span className="text-[10px] text-indigo-300/70 font-normal">Next Stage</span>
+                              <span className="text-[10px] opacity-80 font-normal mt-0.5">Next Stage</span>
                             </button>
 
                             <button
+                              type="button"
                               onClick={() => handleQueueRecallRate('easy')}
-                              className="flex flex-col items-center justify-center py-2 px-2 sm:px-3 rounded-xl border border-emerald-500/40 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 font-bold transition-all text-xs"
+                              className="min-h-[56px] flex flex-col items-center justify-center py-2 px-2 rounded-lg border border-success/30 bg-success-dim hover:opacity-90 text-success-text font-bold transition-all text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             >
                               <span className="flex items-center gap-1">
-                                <kbd className="px-1 py-0.2 rounded bg-black/30 text-[10px]">3</kbd>
+                                <kbd className="hidden sm:inline px-1 rounded bg-elevated/60 text-[10px] font-mono">3</kbd>
                                 <span>Easy</span>
                               </span>
-                              <span className="text-[10px] text-emerald-300/70 font-normal">Jump Stage</span>
+                              <span className="text-[10px] opacity-80 font-normal mt-0.5">Jump +2</span>
                             </button>
                           </div>
                         </div>
                       </div>
-
                     </div>
                   </div>
                 </div>
@@ -2670,163 +2847,183 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
 
       </main>
 
+      {/* ═══════════════ MOBILE BOTTOM NAVIGATION BAR (iOS TabView / Android NavBar) ═══════════════ */}
+      {currentView !== 'sprint' && currentView !== 'diffuse' && (
+        <MobileBottomNav
+          currentView={currentView}
+          dueCount={dueCards.length}
+          onSelectDeck={() => setCurrentView('command-deck')}
+          onStartRecall={() => startRecallCheck('all')}
+          onStartSprint={() => initiateSprintFlow(selectedSubjectId !== 'all' ? selectedSubjectId : null)}
+          onOpenLogs={() => setShowLogModal(true)}
+        />
+      )}
+
       {/* ═══════════════ CHECKPOINT 4: HIPPOCAMPAL GAP OVERLAY ═══════════════ */}
       {gapActive && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/95 backdrop-blur-2xl animate-fade-in text-white p-6">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Hippocampal replay pause"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B0D11]/95 backdrop-blur-2xl animate-fade-in text-[#F4F6FA] p-6 pt-safe pb-safe"
+        >
           <div className="text-center max-w-sm mx-auto space-y-6">
-            
-            {/* Animated Countdown Ring */}
             <div className="w-32 h-32 relative mx-auto flex items-center justify-center">
-              <svg className="w-full h-full -rotate-90 transform" viewBox="0 0 120 120">
-                <circle cx="60" cy="60" r="50" className="stroke-white/10" strokeWidth="6" fill="none" />
+              <svg className="w-full h-full -rotate-90 transform" viewBox="0 0 120 120" aria-hidden="true">
+                <circle cx="60" cy="60" r="50" stroke="rgba(255,255,255,0.12)" strokeWidth="6" fill="none" />
                 <circle
                   cx="60"
                   cy="60"
                   r="50"
-                  stroke="#8B5CF6"
+                  stroke="#A78BFA"
                   strokeWidth="6"
                   strokeDasharray={GAP_CIRC}
                   strokeDashoffset={GAP_CIRC * (1 - gapSecondsRemaining / 15)}
                   strokeLinecap="round"
                   fill="none"
-                  className="transition-all duration-1000 ease-linear shadow-lg"
+                  className="transition-all duration-1000 ease-linear"
                 />
               </svg>
               <div className="absolute inset-0 flex flex-col items-center justify-center">
-                <span className="text-4xl font-extralight font-mono text-white">{gapSecondsRemaining}s</span>
+                <span className="text-4xl font-light font-mono tabular-nums text-white">{gapSecondsRemaining}s</span>
               </div>
             </div>
 
-            <div className="space-y-2">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/40 text-xs font-bold uppercase tracking-wider">
+            <div className="space-y-2.5">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#271B45] text-[#C4B5FD] border border-[#A78BFA]/35 text-[11px] font-bold uppercase tracking-wider">
                 <Brain className="w-3.5 h-3.5" />
-                <span>Hippocampal Replay Protocol</span>
+                <span>Hippocampal Replay</span>
               </div>
               <h2 className="text-2xl font-bold tracking-tight text-white">Close Your Eyes Now</h2>
-              <p className="text-xs sm:text-sm text-gray-300 leading-relaxed">
-                Dr. Andrew Huberman Protocol: During this 15-second pause, your hippocampus automatically replays the material at <strong>20–30x speed</strong> in forward and reverse, consolidating it into neocortical long-term storage.
+              <p className="text-sm text-[#B3BCCB] leading-relaxed">
+                During this 15-second pause, your hippocampus replays the material at <strong className="text-white">20–30x speed</strong>, writing it into long-term memory.
               </p>
             </div>
 
             <Button
               variant="ghost"
-              size="xs"
+              size="default"
               onClick={() => {
                 setGapActive(false);
                 playChime();
               }}
-              className="text-xs text-gray-400 hover:text-white"
+              className="text-xs text-[#B3BCCB] hover:text-white hover:bg-white/10"
             >
-              Skip Pause & Resume Flow
+              Skip Pause &amp; Resume Flow
             </Button>
           </div>
         </div>
       )}
 
       {/* ═══════════════ CHECKPOINT 7: ACTIVE RECALL CARD MODAL ═══════════════ */}
-      {/* (Strictly solves Fail Condition: Card click reveals Self-Test Question first, NOT passive notes) */}
       {activeRecallCard && (
-        <Dialog open={Boolean(activeRecallCard)} onOpenChange={() => setActiveRecallCard(null)}>
+        <Dialog
+          open={Boolean(activeRecallCard)}
+          onOpenChange={() => setActiveRecallCard(null)}
+          ariaLabel={`Active recall for ${activeRecallCard.concept}`}
+        >
           <DialogHeader>
-            <DialogTitle className="text-base sm:text-lg flex items-center gap-2">
-              <Zap className="w-4 h-4 text-amber-400 fill-amber-400" />
-              <span>Active Recall Challenge: {activeRecallCard.concept}</span>
+            <DialogTitle className="truncate">
+              <Zap className="w-4 h-4 text-warning-text flex-shrink-0" />
+              <span className="truncate">{activeRecallCard.concept}</span>
             </DialogTitle>
-            <button
+            <Button
+              variant="ghost"
+              size="icon"
               onClick={() => setActiveRecallCard(null)}
-              className="p-1 rounded-md text-text-ter hover:text-foreground"
+              aria-label="Close active recall"
+              className="text-text-ter hover:text-foreground flex-shrink-0"
             >
               <X className="w-4 h-4" />
-            </button>
+            </Button>
           </DialogHeader>
 
           <DialogContent className="space-y-4">
-            <div className="flex items-center justify-between text-xs">
-              <Badge variant="default" className="text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <Badge variant="default">
                 {activeRecallCard.subjectName}
               </Badge>
-              <span className="text-text-ter font-medium">
-                {STAGE_LABELS[activeRecallCard.stage]} • Retention: {Math.round(calculateRetention(activeRecallCard) * 100)}%
+              <span className="text-text-ter font-medium tabular-nums">
+                {STAGE_LABELS[activeRecallCard.stage]} · {Math.round(calculateRetention(activeRecallCard) * 100)}%
               </span>
             </div>
 
-            {/* Step 1: Self-Test Question is Shown */}
-            <div className="space-y-1.5 p-4 rounded-xl bg-surface border border-subtle">
-              <label className="text-xs font-bold uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
+            <div className="space-y-1.5 p-4 rounded-lg bg-surface border border-subtle">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-warning-text flex items-center gap-1.5">
                 <Target className="w-3.5 h-3.5" />
-                <span>Self-Test Retrieval Prompt</span>
-              </label>
-              <p className="text-sm sm:text-base font-semibold text-foreground pt-1">
+                <span>Retrieval Prompt</span>
+              </span>
+              <p className="text-sm sm:text-base font-semibold text-foreground pt-1 leading-relaxed">
                 {activeRecallCard.selfTest}
               </p>
             </div>
 
-            {/* Answer Retrieval Input */}
             {!activeRecallFlipped ? (
               <div className="space-y-3">
                 <Input
-                  placeholder="Mentally commit or type your answer before revealing..."
+                  placeholder="Mentally commit or type your answer..."
                   value={activeRecallAnswer}
                   onChange={(e) => setActiveRecallAnswer(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') setActiveRecallFlipped(true);
                   }}
                   autoFocus
-                  className="text-sm font-medium"
+                  className="font-medium"
                 />
 
                 <Button
+                  size="lg"
                   onClick={() => setActiveRecallFlipped(true)}
                   className="w-full font-bold gap-2"
                 >
                   <Eye className="w-4 h-4" />
-                  <span>Reveal Feynman Explanation (Enter)</span>
+                  <span>Reveal Feynman Explanation</span>
                 </Button>
               </div>
             ) : (
               <div className="space-y-3 animate-fade-in">
-                {/* Unmasked Feynman Explanation */}
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold uppercase tracking-wider text-indigo-400">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-brand-text">
                     Feynman Explanation
-                  </label>
-                  <div className="p-3.5 rounded-xl bg-surface border-l-4 border-indigo-500 text-xs sm:text-sm text-foreground leading-relaxed">
+                  </span>
+                  <div className="p-4 rounded-lg bg-surface border-l-4 border-brand text-sm text-foreground leading-relaxed">
                     {activeRecallCard.feynman}
                   </div>
                 </div>
 
                 {activeRecallCard.anchor && (
-                  <div className="p-2.5 rounded-lg bg-surface/50 border border-subtle text-xs text-text-sub italic">
-                    <strong className="text-text-ter not-italic font-bold">Anchor: </strong>
+                  <div className="p-3 rounded-md bg-surface border border-subtle text-xs text-text-sub italic leading-relaxed">
+                    <strong className="text-foreground not-italic font-semibold">Anchor: </strong>
                     {activeRecallCard.anchor}
                   </div>
                 )}
 
-                {/* Recall Grading Buttons */}
-                <div className="pt-2 border-t border-subtle space-y-2">
-                  <span className="text-xs font-semibold text-text-sub block text-center">
-                    Grade your retrieval to reset decay curve:
+                <div className="pt-3 border-t border-subtle space-y-2.5">
+                  <span className="text-xs font-medium text-text-ter block text-center">
+                    Grade your retrieval to update spaced decay:
                   </span>
                   <div className="grid grid-cols-3 gap-2">
                     <Button
-                      size="sm"
-                      variant="destructive"
+                      size="default"
+                      variant="secondary"
                       onClick={() => handleGradeActiveRecall('hard')}
-                      className="text-xs font-bold"
+                      className="text-xs font-bold border-destructive/30 bg-destructive-dim text-destructive-text hover:opacity-90"
                     >
                       Hard (1d)
                     </Button>
                     <Button
-                      size="sm"
+                      size="default"
+                      variant="secondary"
                       onClick={() => handleGradeActiveRecall('good')}
-                      className="text-xs font-bold bg-indigo-600 hover:bg-indigo-500"
+                      className="text-xs font-bold border-brand/30 bg-brand-dim text-brand-text hover:opacity-90"
                     >
                       Good (Next)
                     </Button>
                     <Button
-                      size="sm"
+                      size="default"
+                      variant="secondary"
                       onClick={() => handleGradeActiveRecall('easy')}
-                      className="text-xs font-bold bg-emerald-600 hover:bg-emerald-500"
+                      className="text-xs font-bold border-success/30 bg-success-dim text-success-text hover:opacity-90"
                     >
                       Easy (+2)
                     </Button>
@@ -2840,44 +3037,47 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
 
       {/* ═══════════════ CHECKPOINT 7: DAILY ACTIVE-RECALL GATE MODAL ═══════════════ */}
       {showDailyGateModal && (
-        <Dialog open={showDailyGateModal} onOpenChange={setShowDailyGateModal}>
+        <Dialog open={showDailyGateModal} onOpenChange={setShowDailyGateModal} ariaLabel="Daily active recall gate">
           <DialogHeader>
-            <DialogTitle className="text-amber-400 flex items-center gap-2">
-              <Zap className="w-5 h-5 fill-amber-400" />
-              <span>The Daily Active-Recall Gate</span>
+            <DialogTitle className="text-warning-text">
+              <Zap className="w-5 h-5" />
+              <span>Daily Recall Gate</span>
             </DialogTitle>
-            <button
+            <Button
+              variant="ghost"
+              size="icon"
               onClick={() => setShowDailyGateModal(false)}
-              className="p-1 rounded-md text-text-ter hover:text-foreground"
+              aria-label="Close daily recall gate"
+              className="text-text-ter hover:text-foreground"
             >
               <X className="w-4 h-4" />
-            </button>
+            </Button>
           </DialogHeader>
 
           <DialogContent className="space-y-4">
-            <div className="p-4 rounded-xl border border-amber-500/30 bg-amber-500/10 space-y-2">
+            <div className="p-4 rounded-lg border border-warning/30 bg-warning-dim/60 space-y-1.5">
               <h4 className="font-bold text-sm text-foreground">
-                You have {dueCards.length} decaying {dueCards.length === 1 ? 'concept' : 'concepts'} due for review!
+                {dueCards.length} decaying {dueCards.length === 1 ? 'concept' : 'concepts'} due for review
               </h4>
               <p className="text-xs text-text-sub leading-relaxed">
-                Retrieval practice neuroscience: Testing your brain on decaying memories <em>before</em> initiating a new focus sprint prevents retroactive interference and primes neural plasticity for encoding new concepts.
+                Retrieving overdue concepts before starting a new sprint prevents retroactive interference and primes plasticity.
               </p>
             </div>
 
-            <div className="flex flex-col sm:flex-row gap-2 pt-2">
+            <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
               <Button
                 onClick={() => startRecallCheck('all')}
-                className="flex-1 font-bold gap-2 bg-amber-500 hover:bg-amber-400 text-black text-xs h-11"
+                className="flex-1 font-bold gap-2 bg-warning hover:opacity-90 text-white"
               >
-                <Zap className="w-4 h-4 fill-black" />
-                <span>Run Recall Drill First ({dueCards.length} Due)</span>
+                <Zap className="w-4 h-4" />
+                <span>Review First ({dueCards.length})</span>
               </Button>
               <Button
                 variant="outline"
                 onClick={() => startPreflight(pendingSprintSubjectId)}
-                className="text-xs h-11 text-text-sub hover:text-foreground"
+                className="text-text-sub hover:text-foreground"
               >
-                Skip to New Sprint
+                Skip to Sprint
               </Button>
             </div>
           </DialogContent>
@@ -2886,62 +3086,65 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
 
       {/* ═══════════════ CHECKPOINT 8: DEV BAR MECHANICS SIMULATOR ═══════════════ */}
       {process.env.NODE_ENV !== 'production' && (
-        <div className="fixed bottom-4 left-4 z-40">
+        <div className="fixed bottom-20 left-3 md:bottom-6 md:left-6 z-30">
           {!devBarExpanded ? (
             <button
+              type="button"
               onClick={() => setDevBarExpanded(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-elevated/90 hover:bg-elevated border border-indigo-500/40 text-[11px] font-bold text-indigo-300 shadow-xl backdrop-blur-md transition-all hover:scale-105"
+              className="flex items-center gap-1.5 px-3 min-h-[36px] rounded-full bg-elevated/95 hover:bg-hover border border-brand/35 text-[11px] font-semibold text-brand-text shadow-elevated backdrop-blur-md transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               title="Open Learning Science Test Dev Bar (Development Only)"
             >
-              <Wrench className="w-3 h-3 text-indigo-400" />
-              <span>Test Learning Mechanics</span>
+              <Wrench className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Dev Mechanics</span>
             </button>
           ) : (
-            <div className="rounded-2xl border border-indigo-500/40 bg-elevated/95 p-3.5 shadow-2xl backdrop-blur-xl space-y-2.5 max-w-xs animate-fade-in text-xs">
+            <div className="rounded-xl border border-brand/35 bg-elevated/95 p-4 shadow-modal backdrop-blur-xl space-y-2.5 w-64 animate-fade-in text-xs">
               <div className="flex items-center justify-between border-b border-subtle pb-2">
-                <span className="font-bold text-foreground flex items-center gap-1.5 text-indigo-400">
+                <span className="font-bold text-brand-text flex items-center gap-1.5">
                   <Brain className="w-3.5 h-3.5" />
-                  <span>Learning Science Dev Bar</span>
+                  <span>Dev Simulator</span>
                 </span>
                 <button
+                  type="button"
                   onClick={() => setDevBarExpanded(false)}
-                  className="text-text-ter hover:text-foreground p-0.5"
+                  aria-label="Close dev simulator"
+                  className="w-8 h-8 -mr-1.5 rounded-md flex items-center justify-center text-text-ter hover:text-foreground hover:bg-hover"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
 
-              <p className="text-[10px] text-text-sub leading-snug">
-                Instant QA testing triggers to audit hippocampal gap pauses and spaced retention decay without waiting 24 hours:
+              <p className="text-[11px] text-text-sub leading-snug">
+                Test hippocampal gap pauses and spaced decay instantly:
               </p>
 
-              <div className="space-y-1.5 pt-1">
+              <div className="space-y-1.5 pt-0.5">
                 <Button
-                  size="xs"
+                  size="sm"
                   onClick={triggerManualGapPause}
-                  className="w-full text-xs font-semibold gap-1.5 justify-start bg-purple-600 hover:bg-purple-500"
+                  className="w-full text-xs font-semibold gap-1.5 justify-start"
                 >
                   <Brain className="w-3.5 h-3.5" />
-                  <span>Trigger Gap Pause Now (15s)</span>
+                  <span>Gap Pause Now (15s)</span>
                 </Button>
 
                 <Button
-                  size="xs"
+                  size="sm"
                   variant="outline"
                   onClick={simulateTimeDecay24h}
-                  className="w-full text-xs font-semibold gap-1.5 justify-start border-amber-500/40 text-amber-400 hover:bg-amber-500/10"
+                  className="w-full text-xs font-semibold gap-1.5 justify-start border-warning/35 text-warning-text hover:bg-warning-dim"
                 >
                   <Clock className="w-3.5 h-3.5" />
-                  <span>Simulate +24h Memory Decay</span>
+                  <span>Simulate +24h Decay</span>
                 </Button>
 
                 <Button
-                  size="xs"
+                  size="sm"
                   variant="ghost"
                   onClick={resetDemoCards}
-                  className="w-full text-[11px] text-text-ter hover:text-foreground justify-start gap-1.5"
+                  className="w-full text-xs text-text-ter hover:text-foreground justify-start gap-1.5"
                 >
-                  <RefreshCw className="w-3 h-3" />
+                  <RefreshCw className="w-3.5 h-3.5" />
                   <span>Reset Demo Cards</span>
                 </Button>
               </div>
@@ -2950,26 +3153,30 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
         </div>
       )}
 
-      {/* ═══════════════ MODAL: LOGS AUDIT TRAIL ═══════════════ */}
-      <Dialog open={showLogModal} onOpenChange={setShowLogModal}>
+      {/* ═══════════════ MODAL: LOGS AUDIT TRAIL & DATA BACKUP ═══════════════ */}
+      <Dialog open={showLogModal} onOpenChange={setShowLogModal} ariaLabel="Activity audit trail">
         <DialogHeader>
           <DialogTitle>
-            <FileText className="w-5 h-5 text-indigo-400" />
-            <span>Activity Audit Trail</span>
+            <FileText className="w-5 h-5 text-brand-text" />
+            <span>Activity Logs</span>
           </DialogTitle>
-          <button
+          <Button
+            variant="ghost"
+            size="icon"
             onClick={() => setShowLogModal(false)}
-            className="p-1 rounded-md text-text-ter hover:text-foreground"
+            aria-label="Close activity logs"
+            className="text-text-ter hover:text-foreground"
           >
             <X className="w-4 h-4" />
-          </button>
+          </Button>
         </DialogHeader>
 
         <DialogContent className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-subtle">
-            <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-subtle">
+            <div className="flex items-center gap-2 flex-wrap">
               <select
-                className="h-8 rounded-lg border border-subtle bg-surface px-2.5 text-xs text-foreground"
+                aria-label="Filter logs by subject"
+                className="min-h-[38px] rounded-md border border-subtle bg-surface px-2.5 text-xs text-foreground focus:outline-none focus:border-brand"
                 value={logFilterSubject}
                 onChange={(e) => setLogFilterSubject(e.target.value)}
               >
@@ -2980,178 +3187,189 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
               </select>
 
               <select
-                className="h-8 rounded-lg border border-subtle bg-surface px-2.5 text-xs text-foreground"
+                aria-label="Filter logs by event type"
+                className="min-h-[38px] rounded-md border border-subtle bg-surface px-2.5 text-xs text-foreground focus:outline-none focus:border-brand"
                 value={logFilterType}
                 onChange={(e) => setLogFilterType(e.target.value)}
               >
-                <option value="all">All Event Types</option>
+                <option value="all">All Events</option>
                 <option value="SPRINT_FINISH">Sprint Completed</option>
                 <option value="BLURT_STACK">Concept Stacked</option>
                 <option value="RECALL_GRADE">Recall Check</option>
-                <option value="GAP_PAUSE">Hippocampal Pause</option>
+                <option value="GAP_PAUSE">Gap Pause</option>
               </select>
             </div>
 
-            <Button variant="outline" size="xs" onClick={exportLogsCSV} className="gap-1 text-xs">
-              <Download className="w-3 h-3" />
-              <span>Export CSV</span>
-            </Button>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <Button variant="outline" size="xs" onClick={exportLogsCSV} className="gap-1.5">
+                <Download className="w-3.5 h-3.5" />
+                <span>CSV</span>
+              </Button>
+              <Button variant="outline" size="xs" onClick={exportAllData} className="gap-1.5">
+                <Upload className="w-3.5 h-3.5" />
+                <span>Backup</span>
+              </Button>
+              <label className="inline-flex items-center justify-center gap-1.5 min-h-[36px] sm:min-h-[32px] px-2.5 rounded-sm border border-subtle bg-transparent hover:bg-hover text-xs font-semibold text-foreground cursor-pointer transition-colors">
+                <Download className="w-3.5 h-3.5" />
+                <span>Import</span>
+                <input type="file" accept=".json" onChange={handleImportJSON} className="hidden" />
+              </label>
+            </div>
           </div>
 
           <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
             {displayLogs.length > 0 ? (
               displayLogs.map(log => (
-                <div key={log.id} className="p-3 rounded-xl border border-subtle bg-surface/50 text-xs space-y-1">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-foreground flex items-center gap-1.5">
-                      <span>{log.badge}</span>
-                      <span>{log.title}</span>
-                    </span>
-                    <span className="text-[11px] text-text-ter font-mono">
-                      {new Date(log.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                <div key={log.id} className="flex items-start gap-3 p-3 rounded-lg border border-subtle bg-surface/60 text-xs">
+                  <LogEventIcon type={log.type} />
+                  <div className="flex-1 min-w-0 space-y-0.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-foreground truncate">{log.title}</span>
+                      <span className="text-[11px] text-text-ter font-mono tabular-nums flex-shrink-0">
+                        {new Date(log.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                      </span>
+                    </div>
+                    {log.details && (
+                      <p className="text-text-sub text-[11px] leading-relaxed">{log.details}</p>
+                    )}
+                    <span className="text-[10px] font-medium text-text-ter inline-block pt-0.5">
+                      {log.subjectName}
                     </span>
                   </div>
-                  {log.details && (
-                    <p className="text-text-sub text-[11px] leading-relaxed pl-1">{log.details}</p>
-                  )}
                 </div>
               ))
             ) : (
-              <div className="text-center py-8 text-text-ter text-xs">No activity logged yet.</div>
+              <div className="text-center py-10 text-text-ter text-xs">No activity logged yet.</div>
             )}
           </div>
         </DialogContent>
       </Dialog>
 
       {/* ═══════════════ MODAL: GO PRO (RAZORPAY INTEGRATION) ═══════════════ */}
-      <Dialog open={showProModal} onOpenChange={setShowProModal}>
+      <Dialog open={showProModal} onOpenChange={setShowProModal} ariaLabel="StackRecall Pro membership">
         <DialogHeader>
-          <DialogTitle className="text-amber-400 flex items-center gap-2">
-            <Crown className="w-5 h-5 text-amber-400" />
-            <span>StackRecall Pro Membership</span>
+          <DialogTitle className="text-warning-text">
+            <Crown className="w-5 h-5" />
+            <span>StackRecall Pro</span>
           </DialogTitle>
-          <button
+          <Button
+            variant="ghost"
+            size="icon"
             onClick={() => setShowProModal(false)}
-            className="p-1 rounded-md text-text-ter hover:text-foreground"
+            aria-label="Close Pro modal"
+            className="text-text-ter hover:text-foreground"
           >
             <X className="w-4 h-4" />
-          </button>
+          </Button>
         </DialogHeader>
 
         <DialogContent className="space-y-4">
           {isPro ? (
-            <div className="space-y-4 py-2">
-              <div className="p-4 rounded-xl border border-emerald-500/30 bg-emerald-500/10 flex items-center gap-3">
-                <CheckCircle2 className="w-7 h-7 text-emerald-400 flex-shrink-0" />
+            <div className="space-y-4 py-1">
+              <div className="p-4 rounded-lg border border-success/30 bg-success-dim flex items-center gap-3">
+                <CheckCircle2 className="w-7 h-7 text-success-text flex-shrink-0" />
                 <div>
-                  <h4 className="font-bold text-sm text-emerald-300">Active Pro Membership</h4>
-                  <p className="text-xs text-emerald-400/80">You have full lifetime access to all neuroscience tools, unlimited workspaces, and cloud synchronization.</p>
+                  <h4 className="font-bold text-sm text-success-text">Active Pro Membership</h4>
+                  <p className="text-xs text-text-sub mt-0.5 leading-relaxed">
+                    Full access to unlimited workspaces, concept stacks, and cross-device cloud sync.
+                  </p>
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2 text-xs">
-                <div className="p-3 rounded-lg border border-subtle bg-surface">
-                  <span className="text-[10px] text-text-ter uppercase font-bold">Workspace Limit</span>
-                  <p className="font-bold text-foreground">Unlimited</p>
+              <div className="grid grid-cols-2 gap-2.5 text-xs">
+                <div className="p-3.5 rounded-lg border border-subtle bg-surface">
+                  <span className="text-[10px] text-text-ter uppercase font-bold">Workspaces</span>
+                  <p className="font-bold text-foreground mt-0.5">Unlimited</p>
                 </div>
-                <div className="p-3 rounded-lg border border-subtle bg-surface">
-                  <span className="text-[10px] text-text-ter uppercase font-bold">Concept Capacity</span>
-                  <p className="font-bold text-foreground">Unlimited</p>
+                <div className="p-3.5 rounded-lg border border-subtle bg-surface">
+                  <span className="text-[10px] text-text-ter uppercase font-bold">Concepts</span>
+                  <p className="font-bold text-foreground mt-0.5">Unlimited</p>
                 </div>
               </div>
 
-              <Button
-                onClick={() => setShowProModal(false)}
-                className="w-full text-xs font-semibold bg-indigo-600 hover:bg-indigo-500"
-              >
+              <Button onClick={() => setShowProModal(false)} className="w-full font-semibold">
                 Back to Learning OS
               </Button>
             </div>
           ) : (
             <div className="space-y-4">
-              <div className="p-3.5 rounded-xl border border-amber-500/30 bg-amber-500/10 space-y-1">
-                <div className="flex items-center justify-between">
-                  <h4 className="font-bold text-sm text-amber-300">Unlock Unlimited Cognitive Capacity</h4>
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-400 text-black">
-                    50% OFF
-                  </span>
+              <div className="p-3.5 rounded-lg border border-warning/30 bg-warning-dim/70 space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="font-bold text-sm text-warning-text">Unlimited Memory Capacity</h4>
+                  <Badge variant="pro">50% OFF</Badge>
                 </div>
                 <p className="text-xs text-text-sub leading-snug">
-                  Designed for software engineers, medical professionals, researchers, and accelerated self-taught learners.
+                  Built for engineers, medical students, researchers, and focused self-learners.
                 </p>
               </div>
 
-              {/* Plan Choice Cards */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                <div
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3" role="radiogroup" aria-label="Select Pro plan">
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={selectedProPlan === 'pro_lifetime'}
                   onClick={() => setSelectedProPlan('pro_lifetime')}
-                  className={`p-3.5 rounded-xl border cursor-pointer transition-all ${
+                  className={`p-4 rounded-lg border text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                     selectedProPlan === 'pro_lifetime'
-                      ? 'border-amber-400 bg-amber-500/10 shadow-md ring-1 ring-amber-400/50'
-                      : 'border-subtle bg-surface hover:border-text-ter'
+                      ? 'border-warning bg-warning-dim/50 ring-1 ring-warning/40'
+                      : 'border-subtle bg-surface hover:border-focus'
                   }`}
                 >
-                  <div className="flex items-center justify-between mb-1">
+                  <div className="flex items-center justify-between gap-2 mb-1">
                     <span className="font-bold text-xs text-foreground">Lifetime Founder</span>
-                    <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-400">BEST VALUE</span>
+                    <Badge variant="warning" className="text-[9px] px-1.5 py-0">Best Value</Badge>
                   </div>
-                  <div className="flex items-baseline gap-1.5 my-1">
+                  <div className="flex items-baseline gap-1.5 my-1 tabular-nums">
                     <span className="text-xl font-extrabold text-foreground">₹999</span>
                     <span className="text-xs text-text-ter line-through">₹1,999</span>
-                    <span className="text-[10px] text-text-sub">one-time</span>
+                    <span className="text-[10px] text-text-sub">once</span>
                   </div>
-                  <p className="text-[10px] text-text-sub">Pay once, own forever. All future updates included.</p>
-                </div>
+                  <p className="text-[11px] text-text-sub">Pay once, own forever across web &amp; mobile.</p>
+                </button>
 
-                <div
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={selectedProPlan === 'pro_annual'}
                   onClick={() => setSelectedProPlan('pro_annual')}
-                  className={`p-3.5 rounded-xl border cursor-pointer transition-all ${
+                  className={`p-4 rounded-lg border text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                     selectedProPlan === 'pro_annual'
-                      ? 'border-indigo-400 bg-indigo-500/10 shadow-md ring-1 ring-indigo-400/50'
-                      : 'border-subtle bg-surface hover:border-text-ter'
+                      ? 'border-brand bg-brand-dim/60 ring-1 ring-brand/40'
+                      : 'border-subtle bg-surface hover:border-focus'
                   }`}
                 >
-                  <div className="flex items-center justify-between mb-1">
+                  <div className="flex items-center justify-between gap-2 mb-1">
                     <span className="font-bold text-xs text-foreground">Annual Access</span>
                   </div>
-                  <div className="flex items-baseline gap-1.5 my-1">
+                  <div className="flex items-baseline gap-1.5 my-1 tabular-nums">
                     <span className="text-xl font-extrabold text-foreground">₹499</span>
                     <span className="text-[10px] text-text-sub">/ year</span>
                   </div>
-                  <p className="text-[10px] text-text-sub">Billed yearly. Cancel anytime with 1 click.</p>
-                </div>
+                  <p className="text-[11px] text-text-sub">Billed yearly. Cancel anytime.</p>
+                </button>
               </div>
 
-              {/* Features List */}
               <div className="space-y-2 text-xs text-text-sub pt-1">
-                <div className="flex items-center gap-2">
-                  <Check className="w-4 h-4 text-emerald-400 flex-shrink-0" />
-                  <span><strong>Unlimited</strong> Subject Workspaces (Free tier capped at 3)</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Check className="w-4 h-4 text-emerald-400 flex-shrink-0" />
-                  <span><strong>Unlimited</strong> Permanent Stack Concepts (Free tier capped at 15)</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Check className="w-4 h-4 text-emerald-400 flex-shrink-0" />
-                  <span><strong>Cross-Device Cloud Sync</strong> with instant device backup</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Check className="w-4 h-4 text-emerald-400 flex-shrink-0" />
-                  <span><strong>Full Activity Audit Trail</strong> & CSV / JSON analytics export</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Check className="w-4 h-4 text-emerald-400 flex-shrink-0" />
-                  <span><strong>Adaptive Spaced Retention Multipliers</strong> (Kukushkin Formula)</span>
-                </div>
+                {[
+                  'Unlimited Subject Workspaces (Free: 3)',
+                  'Unlimited Permanent Stack Concepts (Free: 15)',
+                  'Cross-Device Cloud Sync ready for iOS & Android',
+                  'Full Activity Logs & CSV / JSON backup export',
+                  'Adaptive Spaced Retention (Kukushkin Formula)'
+                ].map(item => (
+                  <div key={item} className="flex items-center gap-2">
+                    <Check className="w-4 h-4 text-success-text flex-shrink-0" />
+                    <span>{item}</span>
+                  </div>
+                ))}
               </div>
 
-              {/* Checkout Action Button */}
-              <div className="pt-2 border-t border-subtle space-y-2">
+              <div className="pt-3 border-t border-subtle space-y-2">
                 <Button
+                  size="lg"
                   onClick={() => handleRazorpayCheckout(selectedProPlan)}
                   disabled={isPaymentProcessing}
-                  className="w-full font-bold text-xs py-2.5 bg-gradient-to-r from-amber-500 to-amber-400 hover:from-amber-400 hover:to-amber-300 text-black shadow-lg shadow-amber-500/20 gap-2 transition-all hover:scale-[1.01]"
+                  className="w-full font-bold bg-warning hover:opacity-90 text-white gap-2"
                 >
                   {isPaymentProcessing ? (
                     <>
@@ -3162,13 +3380,14 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
                     <>
                       <CreditCard className="w-4 h-4" />
                       <span>
-                        Upgrade Now — {selectedProPlan === 'pro_annual' ? '₹499/yr' : '₹999 Lifetime'} via Razorpay
+                        Upgrade — {selectedProPlan === 'pro_annual' ? '₹499/yr' : '₹999 Lifetime'}
                       </span>
                     </>
                   )}
                 </Button>
-                <p className="text-[10px] text-center text-text-ter">
-                  🔒 Secured by Razorpay • UPI, Cards, Netbanking & Wallets supported
+                <p className="text-[11px] text-center text-text-ter flex items-center justify-center gap-1.5">
+                  <Lock className="w-3 h-3" />
+                  <span>Secured by Razorpay · UPI, Cards, Netbanking</span>
                 </p>
               </div>
             </div>
@@ -3177,77 +3396,111 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
       </Dialog>
 
       {/* ═══════════════ MODAL: NEW / EDIT SUBJECT ═══════════════ */}
-      <Dialog open={showSubjectModal} onOpenChange={setShowSubjectModal}>
+      <Dialog open={showSubjectModal} onOpenChange={setShowSubjectModal} ariaLabel="Subject workspace form">
         <DialogHeader>
           <DialogTitle>
-            <Folder className="w-5 h-5 text-indigo-400" />
-            <span>{editingSubject ? 'Edit Subject Workspace' : 'Create Subject Workspace'}</span>
+            <Folder className="w-5 h-5 text-brand-text" />
+            <span>{editingSubject ? 'Edit Workspace' : 'New Workspace'}</span>
           </DialogTitle>
-          <button
+          <Button
+            variant="ghost"
+            size="icon"
             onClick={() => setShowSubjectModal(false)}
-            className="p-1 rounded-md text-text-ter hover:text-foreground"
+            aria-label="Close workspace modal"
+            className="text-text-ter hover:text-foreground"
           >
             <X className="w-4 h-4" />
-          </button>
+          </Button>
         </DialogHeader>
 
         <DialogContent className="space-y-4">
+          {formError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive-dim px-3 py-2.5 text-xs text-destructive-text"
+            >
+              <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+              <span>{formError}</span>
+            </div>
+          )}
+
           <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-foreground">Subject Name</label>
+            <label htmlFor="subj-name" className="text-xs font-semibold text-foreground">Workspace Name</label>
             <Input
+              id="subj-name"
               placeholder='e.g. "Distributed Systems", "Rust", "Biochemistry"'
               value={subjFormName}
-              onChange={(e) => setSubjFormName(e.target.value)}
-              className="text-sm"
+              onChange={(e) => { setSubjFormName(e.target.value); setFormError(null); }}
               autoFocus
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-foreground">Icon Emoji</label>
-              <div className="flex items-center gap-1.5">
-                {['🟨', '🐍', '🧠', '🦀', '⚛️', '📐', '🔬', '💡'].map(icon => (
+          <div className="space-y-2">
+            <span className="text-xs font-semibold text-foreground block">Icon</span>
+            <div className="grid grid-cols-4 sm:grid-cols-8 gap-2">
+              {SUBJECT_ICON_OPTIONS.map(({ key, label, value, Icon }) => {
+                const selected = subjFormIcon === value || subjFormIcon === key;
+                return (
                   <button
-                    key={icon}
+                    key={key}
                     type="button"
-                    onClick={() => setSubjFormIcon(icon)}
-                    className={`w-8 h-8 rounded-lg border text-base flex items-center justify-center ${
-                      subjFormIcon === icon ? 'border-indigo-500 bg-indigo-500/20' : 'border-subtle bg-surface'
+                    aria-label={label}
+                    aria-pressed={selected}
+                    title={label}
+                    onClick={() => setSubjFormIcon(value)}
+                    className={`min-h-[44px] min-w-[44px] rounded-md border flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                      selected
+                        ? 'border-brand bg-brand-dim text-brand-text'
+                        : 'border-subtle bg-surface text-text-sub hover:bg-hover hover:text-foreground'
                     }`}
                   >
-                    {icon}
+                    <Icon className="w-4 h-4" />
                   </button>
-                ))}
-              </div>
+                );
+              })}
             </div>
+          </div>
 
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-foreground">Accent Color</label>
-              <div className="flex items-center gap-1.5">
-                {['#6366F1', '#10B981', '#F59E0B', '#EF4444', '#EC4899', '#38BDF8'].map(color => (
+          <div className="space-y-2">
+            <span className="text-xs font-semibold text-foreground block">Accent Color</span>
+            <div className="flex flex-wrap items-center gap-2.5">
+              {[
+                { hex: '#5B6AF0', label: 'Cobalt' },
+                { hex: '#10B981', label: 'Emerald' },
+                { hex: '#F59E0B', label: 'Amber' },
+                { hex: '#EF4444', label: 'Coral' },
+                { hex: '#EC4899', label: 'Rose' },
+                { hex: '#0EA5E9', label: 'Sky' }
+              ].map(({ hex, label }) => {
+                const selected = subjFormColor === hex;
+                return (
                   <button
-                    key={color}
+                    key={hex}
                     type="button"
-                    onClick={() => setSubjFormColor(color)}
-                    className={`w-7 h-7 rounded-full border-2 transition-transform ${
-                      subjFormColor === color ? 'scale-110 border-white shadow-md' : 'border-transparent'
+                    aria-label={`${label} accent`}
+                    aria-pressed={selected}
+                    onClick={() => setSubjFormColor(hex)}
+                    className={`w-10 h-10 rounded-full flex items-center justify-center transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                      selected ? 'scale-105 ring-2 ring-offset-2 ring-offset-elevated ring-foreground' : 'hover:scale-105'
                     }`}
-                    style={{ backgroundColor: color }}
-                  />
-                ))}
-              </div>
+                    style={{ backgroundColor: hex }}
+                  >
+                    {selected && <Check className="w-4 h-4 text-white stroke-[3]" />}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-foreground">Description (Optional)</label>
+            <label htmlFor="subj-desc" className="text-xs font-semibold text-foreground">Description (Optional)</label>
             <Textarea
+              id="subj-desc"
               placeholder="What core competencies or domains belong here?"
               rows={2}
               value={subjFormDesc}
               onChange={(e) => setSubjFormDesc(e.target.value)}
-              className="text-xs"
+              className="min-h-[80px]"
             />
           </div>
         </DialogContent>
@@ -3256,17 +3509,17 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
           {editingSubject && (
             <Button
               variant="destructive"
-              size="sm"
+              size="default"
               onClick={() => handleDeleteSubject(editingSubject.id)}
-              className="mr-auto text-xs"
+              className="sm:mr-auto text-xs"
             >
               Delete Folder
             </Button>
           )}
-          <Button variant="ghost" size="sm" onClick={() => setShowSubjectModal(false)} className="text-xs">
+          <Button variant="ghost" size="default" onClick={() => setShowSubjectModal(false)} className="text-xs">
             Cancel
           </Button>
-          <Button size="sm" onClick={handleSaveSubject} className="text-xs font-semibold">
+          <Button size="default" onClick={handleSaveSubject} className="text-xs font-semibold">
             Save Folder
           </Button>
         </DialogFooter>
@@ -3274,60 +3527,61 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
 
       {/* ═══════════════ MODAL: ACCOUNT, PRIVACY & DATA DELETION ═══════════════ */}
       {isCloudMode && (
-        <Dialog open={showAccountModal} onOpenChange={setShowAccountModal}>
+        <Dialog open={showAccountModal} onOpenChange={setShowAccountModal} ariaLabel="Account and privacy settings">
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <Shield className="w-5 h-5 text-indigo-400" />
+            <DialogTitle>
+              <Shield className="w-5 h-5 text-brand-text" />
               <span>Account &amp; Privacy</span>
             </DialogTitle>
-            <button
+            <Button
+              variant="ghost"
+              size="icon"
               onClick={() => setShowAccountModal(false)}
-              className="p-1 rounded-md text-text-ter hover:text-foreground"
+              aria-label="Close account modal"
+              className="text-text-ter hover:text-foreground"
             >
               <X className="w-4 h-4" />
-            </button>
+            </Button>
           </DialogHeader>
 
           <DialogContent className="space-y-4">
-            <div className="p-3.5 rounded-xl border border-subtle bg-surface space-y-1 text-xs">
-              <div className="text-[10px] uppercase font-bold text-text-ter">Private Account</div>
-              <div className="font-semibold text-foreground">{currentUserProfile?.email || activeUserId}</div>
+            <div className="p-4 rounded-lg border border-subtle bg-surface space-y-1 text-xs">
+              <div className="text-[10px] uppercase font-bold text-text-ter tracking-wider">Private Account</div>
+              <div className="font-semibold text-foreground break-all">{currentUserProfile?.email || activeUserId}</div>
               <div className="text-text-sub">
                 Plan: <strong className="text-foreground">{isPro ? 'StackRecall Pro' : 'Free Tier (3 subjects / 15 cards)'}</strong>
               </div>
-              <div className="text-[11px] text-text-ter">
-                Your subjects, cards, logs, and stats are isolated strictly to your account ID.
+              <div className="text-[11px] text-text-ter leading-relaxed pt-0.5">
+                Subjects, cards, logs, and stats are strictly isolated to your account ID.
               </div>
             </div>
 
             <div className="flex flex-wrap gap-2">
               <Button variant="secondary" size="sm" className="text-xs gap-1.5" onClick={exportAllData}>
                 <Upload className="w-3.5 h-3.5" />
-                <span>Export My Data (JSON)</span>
+                <span>Export Data (JSON)</span>
               </Button>
               <Button variant="secondary" size="sm" className="text-xs gap-1.5" onClick={handleCleanSignOut}>
                 <LogOut className="w-3.5 h-3.5" />
-                <span>Sign Out &amp; Clear Device Cache</span>
+                <span>Sign Out &amp; Clear Cache</span>
               </Button>
             </div>
 
-            <div className="p-3.5 rounded-xl border border-red-500/30 bg-red-500/10 space-y-2.5">
-              <div className="text-xs font-bold text-red-300 flex items-center gap-1.5">
-                <AlertTriangle className="w-4 h-4 text-red-400" />
-                <span>Danger Zone: Permanently Delete Account</span>
+            <div className="p-4 rounded-lg border border-destructive/30 bg-destructive-dim space-y-2.5">
+              <div className="text-xs font-bold text-destructive-text flex items-center gap-1.5">
+                <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+                <span>Permanently Delete Account</span>
               </div>
-              <p className="text-[11px] text-red-200/80 leading-relaxed">
-                This permanently deletes your StackRecall profile, subjects, cards, activity logs, stats, and login account. Type <strong>DELETE</strong> to confirm.
+              <p className="text-xs text-text-sub leading-relaxed">
+                This permanently deletes your profile, workspaces, cards, logs, and stats. Type <strong className="text-foreground">DELETE</strong> to confirm.
               </p>
               <Input
                 value={deleteConfirmText}
                 onChange={(e) => setDeleteConfirmText(e.target.value)}
                 placeholder="Type DELETE to confirm"
-                className="text-xs"
               />
               <Button
                 variant="destructive"
-                size="sm"
                 className="w-full text-xs font-semibold"
                 disabled={isDeletingAccount || deleteConfirmText.trim().toUpperCase() !== 'DELETE'}
                 onClick={handleDeleteAccount}
@@ -3341,9 +3595,13 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
 
       {/* ═══════════════ TOAST NOTIFICATION ═══════════════ */}
       {toastMessage && (
-        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full bg-elevated/95 border border-indigo-500/40 text-foreground text-xs sm:text-sm font-semibold shadow-2xl flex items-center gap-2 animate-fade-in backdrop-blur-md">
-          <NeuralStackLogo className="w-4 h-4" animated={false} />
-          <span>{toastMessage}</span>
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-2rem)] px-4 py-2.5 rounded-full bg-elevated/95 border border-brand/35 text-foreground text-xs sm:text-sm font-semibold shadow-modal flex items-center gap-2 animate-fade-in backdrop-blur-md"
+        >
+          <NeuralStackLogo className="w-4 h-4 flex-shrink-0" animated={false} />
+          <span className="truncate">{toastMessage}</span>
         </div>
       )}
 

@@ -26,13 +26,13 @@ export function AuthControls({
 
   if (!hasClerk) {
     return (
-      <div className="flex items-center gap-2">
+      <div className="flex items-center">
         <span
-          className="inline-flex items-center gap-1 text-[10px] text-amber-300 px-2 py-1 rounded-md bg-amber-500/10 border border-amber-500/30"
+          className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-medium text-warning-text px-2.5 py-1 rounded-full bg-warning-dim border border-warning/30"
           title="Running in local developer sandbox. Add Clerk + Supabase keys to .env.local for private multi-user cloud accounts."
         >
-          <CloudOff className="w-3 h-3 text-amber-400" />
-          <span className="hidden sm:inline">Local Dev</span>
+          <CloudOff className="w-3 h-3" />
+          <span>Local Dev</span>
         </span>
       </div>
     );
@@ -53,7 +53,7 @@ function ClerkAuthInner({ isCloudSynced, isSyncing, syncError, onRetrySync, onOp
   const { isLoaded, isSignedIn } = useUser();
 
   if (!isLoaded) {
-    return <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-surface animate-pulse" />;
+    return <div className="w-9 h-9 rounded-full bg-surface animate-pulse" />;
   }
 
   if (isSignedIn) {
@@ -63,15 +63,15 @@ function ClerkAuthInner({ isCloudSynced, isSyncing, syncError, onRetrySync, onOp
           <button
             type="button"
             onClick={onRetrySync || undefined}
-            className="hidden sm:flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-red-500/10 border border-red-500/30 text-[11px] text-red-300 hover:bg-red-500/20 transition-colors"
+            className="hidden sm:flex items-center gap-1.5 px-2.5 min-h-[32px] rounded-full bg-destructive-dim border border-destructive/30 text-[11px] font-medium text-destructive-text hover:opacity-90 transition-opacity"
             title={syncError}
           >
-            <AlertCircle className="w-3 h-3" />
-            <span className="hidden md:inline">Retry Sync</span>
+            <AlertCircle className="w-3.5 h-3.5" />
+            <span className="hidden lg:inline">Retry Sync</span>
           </button>
         ) : (
           <div
-            className="hidden sm:flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-surface border border-subtle text-[11px] text-text-sub"
+            className="hidden sm:flex items-center gap-1.5 px-2.5 min-h-[32px] rounded-full bg-surface border border-subtle text-[11px] font-medium text-text-sub"
             title={
               isSyncing
                 ? 'Syncing with your private cloud account...'
@@ -81,15 +81,15 @@ function ClerkAuthInner({ isCloudSynced, isSyncing, syncError, onRetrySync, onOp
             }
           >
             <Cloud
-              className={`w-3 h-3 ${
+              className={`w-3.5 h-3.5 ${
                 isSyncing
-                  ? 'text-amber-400 animate-spin'
+                  ? 'text-warning-text animate-spin'
                   : isCloudSynced
-                    ? 'text-emerald-400'
-                    : 'text-indigo-400'
+                    ? 'text-success-text'
+                    : 'text-brand-text'
               }`}
             />
-            <span className="hidden md:inline">
+            <span className="hidden lg:inline">
               {isSyncing ? 'Syncing...' : isCloudSynced ? 'Synced' : 'Cloud'}
             </span>
           </div>
@@ -100,8 +100,9 @@ function ClerkAuthInner({ isCloudSynced, isSyncing, syncError, onRetrySync, onOp
             variant="ghost"
             size="icon"
             onClick={onOpenAccount}
+            aria-label="Account, Privacy and Delete Data"
             title="Account, Privacy & Delete Data"
-            className="w-8 h-8 sm:w-9 sm:h-9 text-text-sub hover:text-foreground"
+            className="text-text-sub hover:text-foreground"
           >
             <Settings className="w-4 h-4" />
           </Button>
@@ -110,7 +111,7 @@ function ClerkAuthInner({ isCloudSynced, isSyncing, syncError, onRetrySync, onOp
         <UserButton
           appearance={{
             elements: {
-              avatarBox: 'w-7 h-7 sm:w-8 sm:h-8 border border-subtle hover:scale-105 transition-transform'
+              avatarBox: 'w-8 h-8 sm:w-9 sm:h-9 border border-subtle hover:scale-105 transition-transform'
             }
           }}
         />
@@ -119,17 +120,15 @@ function ClerkAuthInner({ isCloudSynced, isSyncing, syncError, onRetrySync, onOp
   }
 
   return (
-    <div className="flex items-center gap-1.5">
-      <SignInButton mode="modal">
-        <Button
-          variant="secondary"
-          size="sm"
-          className="text-xs px-2.5 sm:px-3 gap-1.5 hover:border-indigo-500/40"
-        >
-          <LogIn className="w-3.5 h-3.5 text-indigo-400" />
-          <span>Sign In</span>
-        </Button>
-      </SignInButton>
-    </div>
+    <SignInButton mode="modal">
+      <Button
+        variant="secondary"
+        size="sm"
+        className="text-xs px-3 gap-1.5 hover:border-brand/40"
+      >
+        <LogIn className="w-3.5 h-3.5 text-brand-text" />
+        <span>Sign In</span>
+      </Button>
+    </SignInButton>
   );
 }

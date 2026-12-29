@@ -12,7 +12,7 @@ const hasClerkKey = Boolean(
 
 export default function SignInPage() {
   return (
-    <div className="min-h-screen bg-background text-foreground flex flex-col justify-center items-center p-4 selection:bg-indigo-500/30 selection:text-indigo-300">
+    <div className="min-h-[100dvh] bg-background text-foreground flex flex-col justify-center items-center p-4 pt-safe pb-safe selection:bg-brand/25 selection:text-brand-text">
       <div className="mb-6 flex flex-col items-center gap-2 text-center">
         <Link href="/" className="flex items-center gap-2 group">
           <NeuralStackLogo className="w-10 h-10 group-hover:scale-105 transition-transform" />
