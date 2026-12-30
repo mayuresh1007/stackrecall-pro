@@ -64,7 +64,7 @@ import { AuthControls } from "../components/AuthControls";
 import { AuthGate, ConfigRequiredGate } from "../components/AuthGate";
 import { SubjectIcon, SUBJECT_ICON_OPTIONS, LogEventIcon } from "../components/SubjectIcon";
 import { MobileBottomNav } from "../components/MobileBottomNav";
-import { playChime, playStackSound } from "../lib/audio";
+import { playChime, playStackSound, unlockAudio } from "../lib/audio";
 import {
   apiSyncBootstrap,
   apiDeleteAccount,
@@ -357,6 +357,25 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
   // ── Diffuse State (Checkpoint 8) ────────────────────────────────
   const [diffuseTimeRemaining, setDiffuseTimeRemaining] = useState(300);
 
+  // ── Wall-Clock Timer Refs (Zero drift on mobile sleep / Strict Mode safe) ──
+  const sprintEndAtRef = useRef(null);
+  const sprintRemainingMsRef = useRef(25 * 60 * 1000);
+  const sprintDurationSecondsRef = useRef(25 * 60);
+  const sprintFinishedRef = useRef(false);
+  const nextGapAtElapsedRef = useRef(450);
+  const gapEndAtRef = useRef(null);
+  const gapFinishedRef = useRef(false);
+  const diffuseEndAtRef = useRef(null);
+  const diffuseFinishedRef = useRef(false);
+  const wakeLockRef = useRef(null);
+  const toastTimeoutRef = useRef(null);
+  const latestSprintMetaRef = useRef({
+    pfSubjectId: '',
+    pfTarget: '',
+    sprintCue: ''
+  });
+  latestSprintMetaRef.current = { pfSubjectId, pfTarget, sprintCue };
+
   // ── Recall Check State (Checkpoint 7) ───────────────────────────
   const [recallQueue, setRecallQueue] = useState([]);
   const [recallIndex, setRecallIndex] = useState(0);
@@ -542,8 +561,15 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
   // ── Toast Helper ────────────────────────────────────────────────
   const showToast = (msg) => {
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3200);
+    if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current);
+    toastTimeoutRef.current = setTimeout(() => setToastMessage(null), 3200);
   };
+
+  useEffect(() => {
+    return () => {
+      if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current);
+    };
+  }, []);
 
   // ── Logger Audit Trail ──────────────────────────────────────────
   const recordLog = (type, subjectId, title, details, badge = '📝 Log') => {
@@ -607,71 +633,186 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
 
   const activeSubject = subjects.find(s => s.id === selectedSubjectId);
 
-  // ── Checkpoint 4: Sprint Timer & Auto Gap Pauses ────────────────
-  useEffect(() => {
-    let interval = null;
-    if (currentView === 'sprint' && isSprintRunning && sprintTimeRemaining > 0 && !gapActive) {
-      interval = setInterval(() => {
-        setSprintTimeRemaining(prev => {
-          if (prev <= 1) {
-            clearInterval(interval);
-            playChime();
-            handleFinishSprint();
-            return 0;
-          }
-          return prev - 1;
-        });
-
-        setSprintElapsedSeconds(prev => {
-          const next = prev + 1;
-          // Checkpoint 4: Auto-trigger 15s Hippocampal Gap Pause every 450s (~7.5 min)
-          if (gapPausesEnabled && next > 0 && next % 450 === 0) {
-            triggerManualGapPause();
-          }
-          return next;
-        });
-      }, 1000);
+  // ── Wake Lock Helper (keeps mobile screen awake during focus sprints) ──
+  const releaseWakeLock = () => {
+    const lock = wakeLockRef.current;
+    wakeLockRef.current = null;
+    if (lock && typeof lock.release === 'function') {
+      lock.release().catch(() => {});
     }
-    return () => clearInterval(interval);
-  }, [currentView, isSprintRunning, sprintTimeRemaining, gapActive, gapPausesEnabled]);
+  };
 
-  // ── Checkpoint 4: Hippocampal Gap Pause Countdown ───────────────
+  const acquireWakeLock = async () => {
+    if (typeof navigator === 'undefined' || !navigator.wakeLock) return;
+    if (wakeLockRef.current) return;
+    try {
+      const lock = await navigator.wakeLock.request('screen');
+      wakeLockRef.current = lock;
+      lock.addEventListener?.('release', () => {
+        if (wakeLockRef.current === lock) wakeLockRef.current = null;
+      });
+    } catch (_) {
+      // Unsupported or rejected (low battery / background tab) — safe to ignore
+    }
+  };
+
+  useEffect(() => {
+    if (currentView === 'sprint' && isSprintRunning && !gapActive) {
+      acquireWakeLock();
+    } else {
+      releaseWakeLock();
+    }
+    const handleVisibilityWake = () => {
+      if (document.visibilityState === 'visible' && currentView === 'sprint' && isSprintRunning && !gapActive) {
+        acquireWakeLock();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityWake);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityWake);
+      releaseWakeLock();
+    };
+  }, [currentView, isSprintRunning, gapActive]);
+
+  // ── Browser Tab Live Timer Title ────────────────────────────────
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const baseTitle = 'StackRecall Pro — The Neuroscience-Backed Learning Operating System';
+    if (currentView === 'sprint') {
+      const mins = Math.floor(sprintTimeRemaining / 60);
+      const secs = String(sprintTimeRemaining % 60).padStart(2, '0');
+      document.title = `${mins}:${secs} ${isSprintRunning && !gapActive ? '• Focus' : '• Paused'} | StackRecall Pro`;
+    } else if (currentView === 'diffuse') {
+      const mins = Math.floor(diffuseTimeRemaining / 60);
+      const secs = String(diffuseTimeRemaining % 60).padStart(2, '0');
+      document.title = `${mins}:${secs} • Recovery | StackRecall Pro`;
+    } else {
+      document.title = baseTitle;
+    }
+    return () => {
+      document.title = baseTitle;
+    };
+  }, [currentView, sprintTimeRemaining, diffuseTimeRemaining, isSprintRunning, gapActive]);
+
+  // ── Checkpoint 4: Wall-Clock Sprint Timer & Auto Gap Pauses ─────
+  // Uses absolute end timestamp so mobile screen lock / background tab throttling
+  // never drifts or drops time, and keeps all side effects outside state updaters
+  // so React 19 Strict Mode never double-fires completion logs or chimes.
+  useEffect(() => {
+    if (currentView !== 'sprint' || !isSprintRunning || gapActive || sprintFinishedRef.current) {
+      return;
+    }
+
+    if (!sprintEndAtRef.current) {
+      sprintEndAtRef.current = Date.now() + sprintRemainingMsRef.current;
+    }
+
+    const syncSprintClock = () => {
+      if (sprintFinishedRef.current || !sprintEndAtRef.current) return;
+      const remainingMs = Math.max(0, sprintEndAtRef.current - Date.now());
+      sprintRemainingMsRef.current = remainingMs;
+
+      const remainingSecs = Math.ceil(remainingMs / 1000);
+      const elapsedSecs = Math.max(0, sprintDurationSecondsRef.current - Math.floor(remainingMs / 1000));
+
+      setSprintTimeRemaining(prev => (prev === remainingSecs ? prev : remainingSecs));
+      setSprintElapsedSeconds(prev => (prev === elapsedSecs ? prev : elapsedSecs));
+
+      if (remainingMs <= 0) {
+        completeSprintSession(true);
+        return;
+      }
+
+      // Trigger at most one 15s gap pause per 450s interval, skipping the final 15s
+      if (gapPausesEnabled && elapsedSecs >= nextGapAtElapsedRef.current && remainingSecs > 15) {
+        nextGapAtElapsedRef.current = (Math.floor(elapsedSecs / 450) + 1) * 450;
+        startGapPause();
+      }
+    };
+
+    syncSprintClock();
+    const interval = setInterval(syncSprintClock, 250);
+    document.addEventListener('visibilitychange', syncSprintClock);
+
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', syncSprintClock);
+    };
+  }, [currentView, isSprintRunning, gapActive, gapPausesEnabled]);
+
+  // ── Checkpoint 4: Wall-Clock Hippocampal Gap Pause Countdown ────
   useEffect(() => {
     if (!gapActive) return;
-    const gapInterval = setInterval(() => {
-      setGapSecondsRemaining(prev => {
-        if (prev <= 1) {
-          clearInterval(gapInterval);
-          setGapActive(false);
-          playChime();
-          recordLog('GAP_PAUSE', pfSubjectId, 'Hippocampal Replay Micro-Pause Completed', '15s quiet neuro-replay at 20-30x speed.', '🧠 Replay');
-          showToast('🧠 Hippocampal replay complete — Flow auto-resumed.');
-          return 15;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => clearInterval(gapInterval);
-  }, [gapActive, pfSubjectId]);
-
-  // ── Checkpoint 8: Diffuse Mode Timer ────────────────────────────
-  useEffect(() => {
-    let interval = null;
-    if (currentView === 'diffuse' && diffuseTimeRemaining > 0) {
-      interval = setInterval(() => {
-        setDiffuseTimeRemaining(prev => {
-          if (prev <= 1) {
-            clearInterval(interval);
-            playChime();
-            setCurrentView('command-deck');
-            return 0;
-          }
-          return prev - 1;
-        });
-      }, 1000);
+    if (!gapEndAtRef.current) {
+      gapEndAtRef.current = Date.now() + 15_000;
     }
-    return () => clearInterval(interval);
-  }, [currentView, diffuseTimeRemaining]);
+    gapFinishedRef.current = false;
+
+    const syncGapClock = () => {
+      if (gapFinishedRef.current || !gapEndAtRef.current) return;
+      const remainingMs = Math.max(0, gapEndAtRef.current - Date.now());
+      const remainingSecs = Math.ceil(remainingMs / 1000);
+      setGapSecondsRemaining(prev => (prev === remainingSecs ? prev : remainingSecs));
+
+      if (remainingMs <= 0) {
+        gapFinishedRef.current = true;
+        gapEndAtRef.current = null;
+        setGapActive(false);
+        setGapSecondsRemaining(15);
+        // Resume sprint clock from exact saved remainingMs
+        if (isSprintRunning && !sprintFinishedRef.current) {
+          sprintEndAtRef.current = Date.now() + sprintRemainingMsRef.current;
+        }
+        playChime();
+        recordLog(
+          'GAP_PAUSE',
+          latestSprintMetaRef.current.pfSubjectId,
+          'Hippocampal Replay Micro-Pause Completed',
+          '15s quiet neuro-replay at 20-30x speed.',
+          '🧠 Replay'
+        );
+        showToast('🧠 Hippocampal replay complete — Flow auto-resumed.');
+      }
+    };
+
+    syncGapClock();
+    const gapInterval = setInterval(syncGapClock, 250);
+    document.addEventListener('visibilitychange', syncGapClock);
+    return () => {
+      clearInterval(gapInterval);
+      document.removeEventListener('visibilitychange', syncGapClock);
+    };
+  }, [gapActive, isSprintRunning]);
+
+  // ── Checkpoint 8: Wall-Clock Diffuse Mode Timer ─────────────────
+  useEffect(() => {
+    if (currentView !== 'diffuse' || diffuseFinishedRef.current) return;
+    if (!diffuseEndAtRef.current) {
+      diffuseEndAtRef.current = Date.now() + diffuseTimeRemaining * 1000;
+    }
+
+    const syncDiffuseClock = () => {
+      if (diffuseFinishedRef.current || !diffuseEndAtRef.current) return;
+      const remainingMs = Math.max(0, diffuseEndAtRef.current - Date.now());
+      const remainingSecs = Math.ceil(remainingMs / 1000);
+      setDiffuseTimeRemaining(prev => (prev === remainingSecs ? prev : remainingSecs));
+
+      if (remainingMs <= 0) {
+        diffuseFinishedRef.current = true;
+        diffuseEndAtRef.current = null;
+        playChime();
+        setCurrentView('command-deck');
+      }
+    };
+
+    syncDiffuseClock();
+    const interval = setInterval(syncDiffuseClock, 250);
+    document.addEventListener('visibilitychange', syncDiffuseClock);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', syncDiffuseClock);
+    };
+  }, [currentView]);
 
   // ── Checkpoint 1: 80/20 Pareto Pinning Logic (Max 3) ────────────
   const togglePin = (cardId, e) => {
@@ -719,39 +860,79 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
     setCurrentView('preflight');
   };
 
-  const handleLaunchSprint = () => {
-    if (!pfTarget.trim()) {
-      setFormError('Please enter your single target concept for this sprint.');
-      return;
+  const startGapPause = () => {
+    if (gapActive || sprintFinishedRef.current) return;
+    // Freeze exact remaining sprint milliseconds so the 15s gap does not eat focus time
+    if (sprintEndAtRef.current) {
+      sprintRemainingMsRef.current = Math.max(0, sprintEndAtRef.current - Date.now());
+      sprintEndAtRef.current = null;
     }
-    if (!pfPhoneLocked) {
-      setFormError('Please confirm your phone is out of sight to protect working memory.');
-      return;
-    }
-    setFormError(null);
-
-    const secs = pfDuration * 60;
-    setSprintDurationSeconds(secs);
-    setSprintTimeRemaining(secs);
-    setSprintElapsedSeconds(0);
-    setIsSprintRunning(true);
-    setSprintCue('');
-    setGapActive(false);
-
-    recordLog('SPRINT_START', pfSubjectId, `Started ${pfDuration}m Sprint`, `Target: ${pfTarget}`, '⚡ Sprint');
-    setCurrentView('sprint');
-  };
-
-  const triggerManualGapPause = () => {
-    if (gapActive) return;
+    gapEndAtRef.current = Date.now() + 15_000;
+    gapFinishedRef.current = false;
     setGapSecondsRemaining(15);
     setGapActive(true);
     playChime();
   };
 
-  const handleFinishSprint = () => {
+  const skipGapPause = () => {
+    gapFinishedRef.current = true;
+    gapEndAtRef.current = null;
+    setGapActive(false);
+    setGapSecondsRemaining(15);
+    if (isSprintRunning && !sprintFinishedRef.current) {
+      sprintEndAtRef.current = Date.now() + sprintRemainingMsRef.current;
+    }
+    playChime();
+  };
+
+  const toggleSprintRunning = () => {
+    if (gapActive || sprintFinishedRef.current) return;
+    setIsSprintRunning(prev => {
+      if (prev) {
+        // Pausing: save exact remaining milliseconds
+        if (sprintEndAtRef.current) {
+          sprintRemainingMsRef.current = Math.max(0, sprintEndAtRef.current - Date.now());
+          sprintEndAtRef.current = null;
+        }
+        const remainingSecs = Math.ceil(sprintRemainingMsRef.current / 1000);
+        setSprintTimeRemaining(remainingSecs);
+        return false;
+      }
+      // Resuming: anchor new wall-clock end timestamp
+      sprintEndAtRef.current = Date.now() + sprintRemainingMsRef.current;
+      unlockAudio();
+      return true;
+    });
+  };
+
+  const completeSprintSession = (completedNaturally = false) => {
+    if (sprintFinishedRef.current) return;
+    sprintFinishedRef.current = true;
+
+    const remainingMs = sprintEndAtRef.current
+      ? Math.max(0, sprintEndAtRef.current - Date.now())
+      : sprintRemainingMsRef.current;
+    sprintEndAtRef.current = null;
+    sprintRemainingMsRef.current = 0;
+    gapEndAtRef.current = null;
+    gapFinishedRef.current = true;
+
+    setGapActive(false);
     setIsSprintRunning(false);
-    const completedMinutes = Math.max(1, Math.round((sprintDurationSeconds - sprintTimeRemaining) / 60));
+    setSprintTimeRemaining(0);
+    releaseWakeLock();
+
+    const meta = latestSprintMetaRef.current;
+    const totalSecs = sprintDurationSecondsRef.current;
+    const elapsedSecs = completedNaturally
+      ? totalSecs
+      : Math.max(0, totalSecs - Math.round(remainingMs / 1000));
+    const completedMinutes = Math.max(1, Math.round(elapsedSecs / 60));
+
+    if (completedNaturally) {
+      playChime();
+    }
+
     setStats(prev => {
       const nextStats = {
         ...prev,
@@ -765,15 +946,68 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
       return nextStats;
     });
 
-    recordLog('SPRINT_FINISH', pfSubjectId, `Completed Sprint (${completedMinutes}m)`, `Target: ${pfTarget}`, '🏆 Done');
+    recordLog('SPRINT_FINISH', meta.pfSubjectId, `Completed Sprint (${completedMinutes}m)`, `Target: ${meta.pfTarget}`, '🏆 Done');
 
     // Proceed to Closed-Book Feynman Blurt
     setFormError(null);
     setBlurtFeynman('');
     setBlurtSelfTest('');
-    // Pre-populate anchor if user recorded an anchor scratchpad word during sprint
-    setBlurtAnchor(sprintCue ? `Anchor word: ${sprintCue}` : '');
+    setBlurtAnchor(meta.sprintCue ? `Anchor word: ${meta.sprintCue}` : '');
     setCurrentView('blurt');
+  };
+
+  const handleLaunchSprint = () => {
+    if (!pfTarget.trim()) {
+      setFormError('Please enter your single target concept for this sprint.');
+      return;
+    }
+    if (!pfPhoneLocked) {
+      setFormError('Please confirm your phone is out of sight to protect working memory.');
+      return;
+    }
+    setFormError(null);
+    // Unlock Web Audio inside user gesture so chimes play on iOS/Android
+    unlockAudio();
+
+    const secs = pfDuration * 60;
+    sprintDurationSecondsRef.current = secs;
+    sprintRemainingMsRef.current = secs * 1000;
+    sprintEndAtRef.current = Date.now() + secs * 1000;
+    sprintFinishedRef.current = false;
+    nextGapAtElapsedRef.current = 450;
+    gapEndAtRef.current = null;
+    gapFinishedRef.current = false;
+
+    setSprintDurationSeconds(secs);
+    setSprintTimeRemaining(secs);
+    setSprintElapsedSeconds(0);
+    setIsSprintRunning(true);
+    setSprintCue('');
+    setGapActive(false);
+
+    recordLog('SPRINT_START', pfSubjectId, `Started ${pfDuration}m Sprint`, `Target: ${pfTarget}`, '⚡ Sprint');
+    setCurrentView('sprint');
+  };
+
+  const triggerManualGapPause = () => {
+    startGapPause();
+  };
+
+  const handleFinishSprint = () => {
+    completeSprintSession(false);
+  };
+
+  const handleCancelSprint = () => {
+    if (!confirm('Cancel this focus sprint? Elapsed time will not be logged.')) return;
+    sprintFinishedRef.current = true;
+    sprintEndAtRef.current = null;
+    sprintRemainingMsRef.current = 0;
+    gapEndAtRef.current = null;
+    gapFinishedRef.current = true;
+    setGapActive(false);
+    setIsSprintRunning(false);
+    releaseWakeLock();
+    setCurrentView('command-deck');
   };
 
   // ── Checkpoint 5: Push to Knowledge Stack (Closed-Book Capture) ─
@@ -859,6 +1093,8 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
     }
 
     // Checkpoint 8: Mandatory 5-Minute Diffuse Mode Recovery
+    diffuseFinishedRef.current = false;
+    diffuseEndAtRef.current = Date.now() + 300_000;
     setDiffuseTimeRemaining(300);
     setCurrentView('diffuse');
   };
@@ -1356,10 +1592,10 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
         return;
       }
 
-      // Space to Pause / Resume sprint timer
-      if (e.key === ' ' && currentView === 'sprint' && !isInput) {
+      // Space to Pause / Resume sprint timer (ignored during gap pause overlay)
+      if (e.key === ' ' && currentView === 'sprint' && !gapActive && !isInput) {
         e.preventDefault();
-        setIsSprintRunning(prev => !prev);
+        toggleSprintRunning();
         return;
       }
 
@@ -1373,6 +1609,8 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
           setShowSubjectModal(false);
         } else if (showLogModal) {
           setShowLogModal(false);
+        } else if (showAccountModal) {
+          setShowAccountModal(false);
         } else if (showProModal) {
           setShowProModal(false);
         } else if (currentView === 'recall' || currentView === 'preflight') {
@@ -1399,6 +1637,7 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
     return () => window.removeEventListener('keydown', handleKey);
   }, [
     currentView,
+    gapActive,
     pfStep,
     pfTarget,
     pfPhoneLocked,
@@ -1411,6 +1650,7 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
     showDailyGateModal,
     showSubjectModal,
     showLogModal,
+    showAccountModal,
     showProModal
   ]);
 
@@ -1447,9 +1687,7 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
       {/* ═══════════════ APP HEADER (Clean Top Bar, Safe-Area Aware) ═══════════════ */}
       <header
         className={`sticky top-0 z-40 border-b border-subtle bg-header-glass backdrop-blur-xl pt-safe transition-all duration-300 ${
-          currentView === 'sprint' || currentView === 'diffuse'
-            ? '-translate-y-full opacity-0 pointer-events-none'
-            : 'translate-y-0 opacity-100'
+          currentView === 'sprint' || currentView === 'diffuse' ? 'hidden' : 'block'
         }`}
       >
         <div className="max-w-6xl mx-auto h-[60px] px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4">
@@ -1457,14 +1695,14 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
           <button
             type="button"
             onClick={() => setCurrentView('command-deck')}
-            className="flex items-center gap-2.5 cursor-pointer select-none group flex-shrink-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-md pr-1"
+            className="flex items-center gap-2 cursor-pointer select-none group min-w-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-md pr-1"
             aria-label="StackRecall Pro Command Deck"
           >
-            <NeuralStackLogo className="w-7 h-7 sm:w-8 sm:h-8" />
-            <div className="flex flex-col leading-none">
+            <NeuralStackLogo className="w-7 h-7 sm:w-8 sm:h-8 flex-shrink-0" />
+            <div className="flex flex-col leading-none min-w-0">
               <div className="flex items-center gap-1.5">
-                <span className="font-bold text-[15px] sm:text-base tracking-tight text-foreground">StackRecall</span>
-                <Badge variant="pro" className="text-[9px] px-1.5 py-0 font-bold tracking-wider">PRO</Badge>
+                <span className="font-bold text-[15px] sm:text-base tracking-tight text-foreground truncate">StackRecall</span>
+                <Badge variant="pro" className="hidden sm:inline-flex text-[9px] px-1.5 py-0 font-bold tracking-wider">PRO</Badge>
               </div>
               <span className="text-[10px] font-medium text-text-ter hidden sm:inline mt-0.5 tracking-wider uppercase">
                 Learning OS
@@ -1564,16 +1802,17 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
               )}
             </Button>
 
-            {/* Pro Upgrade / Status */}
+            {/* Pro Upgrade / Status (icon-only on narrow phones so 320px headers never overflow) */}
             <Button
               variant="pro"
               size="sm"
               onClick={() => setShowProModal(true)}
-              className="text-xs px-2.5 sm:px-3 gap-1.5 min-h-[40px] sm:min-h-[36px]"
+              className="text-xs px-2.5 sm:px-3 gap-1.5 w-9 h-9 sm:w-auto sm:h-auto min-h-[36px] flex-shrink-0"
               aria-label={isPro ? 'StackRecall Pro active' : 'Upgrade to StackRecall Pro'}
+              title={isPro ? 'StackRecall Pro active' : 'Upgrade to StackRecall Pro'}
             >
-              <Crown className="w-3.5 h-3.5" />
-              <span>{isPro ? 'Pro' : 'Upgrade'}</span>
+              <Crown className="w-4 h-4 sm:w-3.5 sm:h-3.5 flex-shrink-0" />
+              <span className="hidden sm:inline">{isPro ? 'Pro' : 'Upgrade'}</span>
             </Button>
 
             {/* Auth Controls */}
@@ -1610,7 +1849,13 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
       </header>
 
       {/* ═══════════════ MAIN VIEWPORT CONTAINER ═══════════════ */}
-      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-5 sm:py-8 bottom-nav-clearance md:pb-24">
+      <main
+        className={`max-w-6xl mx-auto px-4 sm:px-6 ${
+          currentView === 'sprint' || currentView === 'diffuse'
+            ? 'min-h-[100dvh] flex flex-col justify-center py-6 pt-safe pb-safe'
+            : 'py-5 sm:py-8 bottom-nav-clearance md:pb-24'
+        }`}
+      >
 
         {/* Cloud Sync Error or Local Dev Mode Notice */}
         {isCloudMode && syncError && (
@@ -1804,11 +2049,11 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 ml-auto">
+                  <div className="flex items-center gap-2 w-full sm:w-auto sm:ml-auto">
                     <Button
                       size="sm"
                       onClick={() => initiateSprintFlow(activeSubject.id)}
-                      className="gap-1.5 font-semibold text-xs"
+                      className="flex-1 sm:flex-none gap-1.5 font-semibold text-xs"
                     >
                       <Play className="w-3.5 h-3.5 fill-current" />
                       <span>Sprint</span>
@@ -1817,7 +2062,7 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
                       variant="outline"
                       size="sm"
                       onClick={() => startRecallCheck(activeSubject.id)}
-                      className="gap-1.5 text-xs"
+                      className="flex-1 sm:flex-none gap-1.5 text-xs"
                     >
                       <Zap className="w-3.5 h-3.5 text-warning-text" />
                       <span>Review</span>
@@ -2431,19 +2676,38 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
         )}
 
         {/* ── VIEW 3: FOCUS SPRINT & ANTI-ILLUSION SCRATCHPAD ── */}
-        {currentView === 'sprint' && (
-          <div className="max-w-lg mx-auto py-4 sm:py-10 flex flex-col items-center text-center space-y-6">
-            <div className="space-y-1.5">
-              <Badge variant="default">
+        {currentView === 'sprint' && (() => {
+          const sprintProgress = sprintDurationSeconds > 0
+            ? Math.max(0, Math.min(1, sprintTimeRemaining / sprintDurationSeconds))
+            : 0;
+          const nextGapInSecs = Math.max(0, nextGapAtElapsedRef.current - sprintElapsedSeconds);
+          const nextGapLabel = `${Math.floor(nextGapInSecs / 60)}:${String(nextGapInSecs % 60).padStart(2, '0')}`;
+
+          return (
+          <div className="w-full max-w-lg mx-auto flex flex-col items-center text-center space-y-5 sm:space-y-6">
+            <div className="w-full flex items-center justify-between gap-2">
+              <Badge variant="default" className="max-w-[70%] truncate">
                 {subjects.find(s => s.id === pfSubjectId)?.name || 'Deep Focus'}
               </Badge>
-              <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground max-w-md mx-auto">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={handleCancelSprint}
+                className="text-text-ter hover:text-foreground text-xs gap-1"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Cancel</span>
+              </Button>
+            </div>
+
+            <div className="space-y-1">
+              <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground max-w-md mx-auto break-words">
                 {pfTarget}
               </h2>
             </div>
 
             {/* Circular Timer Ring with subtle ambient glow */}
-            <div className="relative w-52 h-52 sm:w-64 sm:h-64 flex items-center justify-center">
+            <div className="relative w-52 h-52 sm:w-64 sm:h-64 flex items-center justify-center flex-shrink-0">
               <div
                 aria-hidden="true"
                 className="absolute inset-4 rounded-full bg-brand/10 blur-2xl pointer-events-none"
@@ -2464,10 +2728,10 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
                   stroke="var(--brand)"
                   strokeWidth="7"
                   strokeDasharray={CIRC}
-                  strokeDashoffset={CIRC * (1 - sprintTimeRemaining / sprintDurationSeconds)}
+                  strokeDashoffset={CIRC * (1 - sprintProgress)}
                   strokeLinecap="round"
                   fill="none"
-                  className="transition-all duration-1000 ease-linear"
+                  className="transition-[stroke-dashoffset] duration-300 ease-linear"
                 />
               </svg>
 
@@ -2476,7 +2740,7 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
                   {Math.floor(sprintTimeRemaining / 60)}:{String(sprintTimeRemaining % 60).padStart(2, '0')}
                 </span>
                 <span className="text-[11px] text-text-ter uppercase tracking-wider font-semibold mt-1.5">
-                  {isSprintRunning ? 'Deep Flow' : 'Paused'}
+                  {gapActive ? 'Replay Pause' : isSprintRunning ? 'Deep Flow' : 'Paused'}
                 </span>
               </div>
             </div>
@@ -2505,22 +2769,39 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
               />
             </div>
 
-            {/* Manual Gap Pause Trigger */}
+            {/* Manual Gap Pause Trigger & Live Countdown */}
             <div className="w-full p-3.5 rounded-lg border border-subtle bg-surface flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-left">
-              <div className="flex items-center gap-2.5">
+              <div className="flex items-center gap-2.5 min-w-0">
                 <Brain className="w-4 h-4 text-neural-text flex-shrink-0" />
-                <span className="text-xs text-text-sub">
-                  Auto-triggers a 15s hippocampal pause every 7.5 min.
-                </span>
+                <div className="text-xs text-text-sub leading-snug">
+                  {gapPausesEnabled ? (
+                    <span>
+                      Next 15s replay pause in{' '}
+                      <strong className="font-mono tabular-nums text-foreground">{nextGapLabel}</strong>
+                    </span>
+                  ) : (
+                    <span>Auto replay pauses are turned off.</span>
+                  )}
+                </div>
               </div>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={triggerManualGapPause}
-                className="text-xs border-neural/35 text-neural-text hover:bg-neural-dim flex-shrink-0"
-              >
-                15s Gap Pause
-              </Button>
+              <div className="flex items-center gap-2 flex-shrink-0">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setGapPausesEnabled(prev => !prev)}
+                  className="text-xs px-2.5"
+                >
+                  {gapPausesEnabled ? 'Auto: On' : 'Auto: Off'}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={triggerManualGapPause}
+                  className="text-xs border-neural/35 text-neural-text hover:bg-neural-dim"
+                >
+                  15s Pause
+                </Button>
+              </div>
             </div>
 
             {/* Sprint Primary Controls */}
@@ -2528,7 +2809,8 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
               <Button
                 variant="secondary"
                 size="lg"
-                onClick={() => setIsSprintRunning(!isSprintRunning)}
+                onClick={toggleSprintRunning}
+                disabled={gapActive}
                 className="gap-2 font-semibold"
               >
                 {isSprintRunning ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
@@ -2546,7 +2828,8 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
               </Button>
             </div>
           </div>
-        )}
+          );
+        })()}
 
         {/* ── VIEW 4: CLOSED-BOOK FEYNMAN "BLURT" CAPTURE ── */}
         {currentView === 'blurt' && (
@@ -2672,7 +2955,11 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
 
             <Button
               variant="ghost"
-              onClick={() => setCurrentView('command-deck')}
+              onClick={() => {
+                diffuseFinishedRef.current = true;
+                diffuseEndAtRef.current = null;
+                setCurrentView('command-deck');
+              }}
               className="text-text-sub hover:text-foreground text-xs"
             >
               Skip to Command Deck
@@ -2730,7 +3017,7 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
                           <span className="text-[11px] font-bold uppercase tracking-wider text-text-ter">
                             Retrieval Prompt
                           </span>
-                          <p className="text-lg sm:text-xl font-bold text-foreground leading-relaxed max-w-md mx-auto">
+                          <p className="text-lg sm:text-xl font-bold text-foreground leading-relaxed max-w-md mx-auto break-words">
                             {currentCard.selfTest}
                           </p>
                         </div>
@@ -2780,14 +3067,14 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
                           </div>
 
                           <div
-                            className="rounded-lg p-4 sm:p-5 bg-surface border-l-4 text-sm text-foreground leading-relaxed"
+                            className="rounded-lg p-4 sm:p-5 bg-surface border-l-4 text-sm text-foreground leading-relaxed break-words"
                             style={{ borderLeftColor: accentColor }}
                           >
                             {currentCard.feynman}
                           </div>
 
                           {currentCard.anchor && (
-                            <div className="rounded-md p-3 bg-surface border border-subtle text-xs text-text-sub mt-3 leading-relaxed">
+                            <div className="rounded-md p-3 bg-surface border border-subtle text-xs text-text-sub mt-3 leading-relaxed break-words">
                               <span className="font-bold text-foreground">Anchor: </span>
                               <span className="italic">{currentCard.anchor}</span>
                             </div>
@@ -2903,10 +3190,7 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
             <Button
               variant="ghost"
               size="default"
-              onClick={() => {
-                setGapActive(false);
-                playChime();
-              }}
+              onClick={skipGapPause}
               className="text-xs text-[#B3BCCB] hover:text-white hover:bg-white/10"
             >
               Skip Pause &amp; Resume Flow
@@ -3086,7 +3370,7 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
 
       {/* ═══════════════ CHECKPOINT 8: DEV BAR MECHANICS SIMULATOR ═══════════════ */}
       {process.env.NODE_ENV !== 'production' && (
-        <div className="fixed bottom-20 left-3 md:bottom-6 md:left-6 z-30">
+        <div className="fixed bottom-[calc(4.75rem+var(--safe-bottom))] left-3 md:bottom-6 md:left-6 z-30">
           {!devBarExpanded ? (
             <button
               type="button"
@@ -3176,7 +3460,7 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
             <div className="flex items-center gap-2 flex-wrap">
               <select
                 aria-label="Filter logs by subject"
-                className="min-h-[38px] rounded-md border border-subtle bg-surface px-2.5 text-xs text-foreground focus:outline-none focus:border-brand"
+                className="min-h-[38px] rounded-md border border-subtle bg-surface px-2.5 text-base sm:text-xs text-foreground focus:outline-none focus:border-brand"
                 value={logFilterSubject}
                 onChange={(e) => setLogFilterSubject(e.target.value)}
               >
@@ -3188,7 +3472,7 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
 
               <select
                 aria-label="Filter logs by event type"
-                className="min-h-[38px] rounded-md border border-subtle bg-surface px-2.5 text-xs text-foreground focus:outline-none focus:border-brand"
+                className="min-h-[38px] rounded-md border border-subtle bg-surface px-2.5 text-base sm:text-xs text-foreground focus:outline-none focus:border-brand"
                 value={logFilterType}
                 onChange={(e) => setLogFilterType(e.target.value)}
               >
@@ -3598,7 +3882,7 @@ function StackRecallWorkspace({ authMode, activeUserId, onSignOut }) {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-2rem)] px-4 py-2.5 rounded-full bg-elevated/95 border border-brand/35 text-foreground text-xs sm:text-sm font-semibold shadow-modal flex items-center gap-2 animate-fade-in backdrop-blur-md"
+          className="fixed bottom-[calc(5.25rem+var(--safe-bottom))] md:bottom-6 left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-2rem)] px-4 py-2.5 rounded-full bg-elevated/95 border border-brand/35 text-foreground text-xs sm:text-sm font-semibold shadow-modal flex items-center gap-2 animate-fade-in backdrop-blur-md"
         >
           <NeuralStackLogo className="w-4 h-4 flex-shrink-0" animated={false} />
           <span className="truncate">{toastMessage}</span>

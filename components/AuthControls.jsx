@@ -102,7 +102,7 @@ function ClerkAuthInner({ isCloudSynced, isSyncing, syncError, onRetrySync, onOp
             onClick={onOpenAccount}
             aria-label="Account, Privacy and Delete Data"
             title="Account, Privacy & Delete Data"
-            className="text-text-sub hover:text-foreground"
+            className="w-9 h-9 text-text-sub hover:text-foreground flex-shrink-0"
           >
             <Settings className="w-4 h-4" />
           </Button>

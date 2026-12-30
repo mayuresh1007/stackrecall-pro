@@ -19,21 +19,25 @@ export function AuthGate() {
   return (
     <div className="min-h-[100dvh] bg-background text-foreground flex flex-col justify-between selection:bg-brand/25 selection:text-brand-text">
       <header className="sticky top-0 z-30 border-b border-subtle bg-header-glass backdrop-blur-xl pt-safe">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-[60px] flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5">
-            <NeuralStackLogo className="w-8 h-8" />
-            <span className="font-bold text-base sm:text-lg tracking-tight text-foreground">StackRecall Pro</span>
+        <div className="max-w-6xl mx-auto px-3 sm:px-6 h-[60px] flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <NeuralStackLogo className="w-7 h-7 sm:w-8 sm:h-8 flex-shrink-0" />
+            <span className="font-bold text-base sm:text-lg tracking-tight text-foreground truncate">
+              <span>StackRecall</span>
+              <span className="hidden sm:inline"> Pro</span>
+            </span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 flex-shrink-0">
             <Link href="/sign-in">
-              <Button variant="ghost" size="sm" className="text-xs sm:text-sm">
+              <Button variant="ghost" size="sm" className="text-xs sm:text-sm px-2.5 sm:px-3">
                 Sign In
               </Button>
             </Link>
             <Link href="/sign-up">
-              <Button size="sm" className="text-xs sm:text-sm font-semibold gap-1.5">
-                <span>Create Account</span>
-                <ArrowRight className="w-3.5 h-3.5" />
+              <Button size="sm" className="text-xs sm:text-sm font-semibold gap-1.5 px-3 sm:px-3.5">
+                <span className="sm:hidden">Sign Up</span>
+                <span className="hidden sm:inline">Create Account</span>
+                <ArrowRight className="w-3.5 h-3.5 hidden sm:inline" />
               </Button>
             </Link>
           </div>
